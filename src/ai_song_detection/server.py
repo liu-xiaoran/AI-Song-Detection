@@ -20,7 +20,10 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from . import APP_ID, __version__
 from .detector import AudioError, Detector
 from .jobs import JobStore
+from .model_selection import ModelSelection
 from .schemas import DetectionJob, DetectionResult
+from .training_routes import router as training_router
+from .training_worker import TrainingWorker, training_workspace
 
 MAX_UPLOAD_BYTES = 100 * 1024 * 1024
 MAX_REQUEST_BYTES = MAX_UPLOAD_BYTES + 1024 * 1024
@@ -81,7 +84,39 @@ class BodyLimitMiddleware:
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    app.state.detector = Detector()
+    builtin = Detector()
+    app.state.detector = builtin
+    app.state.training = None
+    app.state.training_model_warning = None
+    app.state.refresh_training_model = None
+    if getattr(app.state, "training_port", None) is not None:
+        workspace = training_workspace()
+        selection = ModelSelection(workspace, builtin)
+        app.state.detector = selection.detector
+        app.state.training_model_warning = selection.warning
+        selection_lock = asyncio.Lock()
+
+        async def activate_training_model(model_id: str | None):
+            async with selection_lock:
+                detector = await run_in_threadpool(selection.activate, model_id)
+                app.state.detector = detector
+                app.state.training_model_warning = None
+                return {"model": dict(detector.model), "warning": None}
+
+        async def refresh_training_model():
+            if selection.detector is selection.builtin:
+                return
+            async with selection_lock:
+                await run_in_threadpool(selection.verify_loaded)
+                app.state.detector = selection.detector
+                app.state.training_model_warning = selection.warning
+
+        app.state.activate_training_model = activate_training_model
+        app.state.refresh_training_model = refresh_training_model
+        try:
+            app.state.training = TrainingWorker(workspace)
+        except (OSError, ValueError):
+            logger.exception("Local training workspace is unavailable.")
     app.state.active_request = False
     app.state.instance_id = os.environ.get("AI_SONG_DETECTION_INSTANCE_ID") or secrets.token_hex(24)
     app.state.control_token = os.environ.get("AI_SONG_DETECTION_CONTROL_TOKEN", "")
@@ -90,7 +125,10 @@ async def lifespan(app: FastAPI):
     try:
         yield
     finally:
-        await app.state.jobs.close()
+        if app.state.training is not None:
+            await asyncio.gather(app.state.training.close(), app.state.jobs.close())
+        else:
+            await app.state.jobs.close()
 
 
 app = FastAPI(
@@ -102,6 +140,7 @@ app = FastAPI(
 )
 app.add_middleware(BodyLimitMiddleware)
 app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
+app.include_router(training_router)
 
 
 @app.middleware("http")
@@ -145,7 +184,11 @@ async def api_docs():
 
 @app.get("/health")
 async def health(request: Request):
-    loaded = getattr(request.app.state, "detector", None) is not None
+    refresh = getattr(request.app.state, "refresh_training_model", None)
+    if refresh is not None:
+        await refresh()
+    detector = getattr(request.app.state, "detector", None)
+    loaded = detector is not None
     ffmpeg = shutil.which("ffmpeg") is not None and shutil.which("ffprobe") is not None
     return JSONResponse(
         {
@@ -156,6 +199,9 @@ async def health(request: Request):
             "version": __version__,
             "model_loaded": loaded,
             "ffmpeg_available": ffmpeg,
+            "training_available": getattr(request.app.state, "training", None) is not None,
+            "model": getattr(detector, "model", None),
+            "model_warning": getattr(request.app.state, "training_model_warning", None),
         },
         status_code=200 if loaded and ffmpeg else 503,
         headers={"Cache-Control": "no-store"},
@@ -255,6 +301,7 @@ async def save_upload(request):
 @app.post(
     "/api/v1/detect",
     response_model=DetectionResult,
+    response_model_exclude_unset=True,
     openapi_extra=UPLOAD_SCHEMA,
     responses={
         429: {"description": "Another analysis or upload is in progress; use jobs for queueing"}
@@ -273,11 +320,14 @@ async def detect(
     request.app.state.active_request = True
     directory = None
     try:
+        if request.app.state.refresh_training_model is not None:
+            await request.app.state.refresh_training_model()
+        detector = request.app.state.detector
         directory, path, filename = await save_upload(request)
         async with request.app.state.analysis_lock:
             try:
                 return await run_in_threadpool(
-                    request.app.state.detector.analyze,
+                    detector.analyze,
                     path,
                     filename=filename,
                     start_seconds=start_seconds,
@@ -314,9 +364,14 @@ async def create_job(
         raise fail(429, "queue_full", "The queue is full. Wait for a job to finish and retry.")
     directory = None
     try:
+        if request.app.state.refresh_training_model is not None:
+            await request.app.state.refresh_training_model()
+        detector = request.app.state.detector
         directory, path, filename = await save_upload(request)
         return JSONResponse(
-            jobs.submit(directory, path, filename, start_seconds, duration_seconds),
+            jobs.submit(
+                directory, path, filename, start_seconds, duration_seconds, detector=detector
+            ),
             status_code=202,
             headers={"Cache-Control": "no-store"},
         )

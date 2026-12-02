@@ -150,7 +150,7 @@ def wait_status(wrapper: Path, environment: dict, expected: str, timeout: float 
     raise AssertionError(f"Expected {expected} within {timeout:g} seconds; latest status: {latest}")
 
 
-def json_http(url: str, *, audio: Path | None = None) -> tuple[int, dict]:
+def json_http(url: str, *, audio: Path | None = None, origin: str = "") -> tuple[int, dict]:
     if audio:
         boundary = "ai-song-smoke-" + uuid.uuid4().hex
         body = (
@@ -161,6 +161,8 @@ def json_http(url: str, *, audio: Path | None = None) -> tuple[int, dict]:
         request = urllib.request.Request(
             url, data=body, headers={"Content-Type": f"multipart/form-data; boundary={boundary}"}
         )
+    elif origin:
+        request = urllib.request.Request(url, method="POST", headers={"Origin": origin})
     else:
         request = urllib.request.Request(url)
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
@@ -171,13 +173,13 @@ def json_http(url: str, *, audio: Path | None = None) -> tuple[int, dict]:
         return exc.code, json.loads(exc.read())
 
 
-def synthetic_song(path: Path) -> None:
-    rng, samples = random.Random(1844), array.array("h")
+def synthetic_song(path: Path, *, seed: int = 1844, frequency: int = 440) -> None:
+    rng, samples = random.Random(seed), array.array("h")
     for index in range(12 * 16000):
         second = index / 16000
         value = (
-            0.15 * math.sin(2 * math.pi * 440 * second)
-            + 0.08 * math.sin(2 * math.pi * 880 * second)
+            0.15 * math.sin(2 * math.pi * frequency * second)
+            + 0.08 * math.sin(4 * math.pi * frequency * second)
             + rng.gauss(0, 0.02)
         )
         samples.append(round(max(-1, min(1, value)) * 32767))
@@ -532,6 +534,121 @@ def browser_verify(url: str, song: Path, report: Path) -> dict:
             browser.close()
 
 
+def training_verify(url: str, song: Path, report: Path, browser: bool) -> dict:
+    """Train with the installed dependencies and activate the resulting candidate."""
+    api = url + "/api/v1/training"
+    code, state = json_http(api)
+    check(code == 200 and state["active_model_id"] == "builtin", "Training is unavailable")
+    dataset = Path(state["dataset_path"])
+    for seed, directory, frequency in (
+        (11, "train/human", 440),
+        (12, "train/ai/new/synthetic-v1", 720),
+        (21, "test/human", 455),
+        (22, "test/ai/new/synthetic-v1", 735),
+    ):
+        folder = dataset / directory
+        folder.mkdir(parents=True, exist_ok=True)
+        synthetic_song(folder / "样本 song.wav", seed=seed, frequency=frequency)
+
+    if browser:
+        from playwright.sync_api import expect, sync_playwright
+
+        with sync_playwright() as runtime:
+            chromium = runtime.chromium.launch()
+            try:
+                page = chromium.new_page()
+                page.goto(url + "/training")
+                expect(page.locator("#dataset-path")).to_have_text(str(dataset))
+                with page.expect_response(
+                    lambda response: response.url == api + "/jobs" and response.status == 202
+                ) as submitted:
+                    page.locator("#start-training").click()
+                job = submitted.value.json()
+                page.locator("#training-report").wait_for(state="visible", timeout=120000)
+                expect(
+                    page.get_by_role("rowheader", name="Correct decisions across all test songs")
+                ).to_be_visible()
+                with page.expect_download() as download:
+                    page.locator("#candidate-onnx").click()
+                download.value.save_as(report / "trained-model.onnx")
+                with page.expect_download() as download:
+                    page.locator("#comparison-csv").click()
+                download.value.save_as(report / "training-comparison.csv")
+                page.screenshot(path=str(report / "training.png"), full_page=True)
+                with page.expect_response(
+                    lambda response: (
+                        response.url == api + f"/models/{job['id']}/activate"
+                        and response.status == 200
+                    )
+                ) as activation:
+                    page.locator("#activate-model").click()
+                active = activation.value.json()["model"]
+                page.goto(url)
+                page.get_by_text("Detector ready", exact=True).wait_for(timeout=15000)
+                page.locator("#audio-file").set_input_files(str(song))
+                with page.expect_response(
+                    lambda response: (
+                        response.url.startswith(url + "/api/v1/jobs/")
+                        and response.request.method == "GET"
+                        and response.status == 200
+                        and response.json()["status"] == "completed"
+                    )
+                ) as detected:
+                    page.locator("#analyze-button").click()
+                result = detected.value.json()["result"]
+                check(result["model"]["sha256"] == active["sha256"], "Browser used the wrong model")
+            finally:
+                chromium.close()
+    else:
+        code, job = json_http(api + "/jobs", origin=url)
+        check(code == 202, f"Could not start training: {job}")
+        deadline = time.monotonic() + 120
+        while time.monotonic() < deadline and job["status"] in {"queued", "running"}:
+            time.sleep(0.25)
+            _, job = json_http(api + f"/jobs/{job['id']}")
+        check(job["status"] == "completed", f"Training failed: {job}")
+        code, selection = json_http(api + f"/models/{job['id']}/activate", origin=url)
+        check(code == 200, f"Cannot activate trained model: {selection}")
+        active = selection["model"]
+
+    code, comparison = json_http(api + f"/jobs/{job['id']}/artifacts/comparison.json")
+    check(
+        code == 200
+        and len(comparison["records"]) == 2
+        and comparison["candidate_model"]["sha256"] == active["sha256"]
+        and comparison["baseline_model"]["sha256"] != active["sha256"],
+        "Training comparison did not cover both test songs with distinct models",
+    )
+    if browser:
+        downloaded_hash = hashlib.sha256((report / "trained-model.onnx").read_bytes()).hexdigest()
+        check(downloaded_hash == active["sha256"], "Downloaded ONNX differs from the active model")
+    (report / "training-comparison.json").write_text(
+        json.dumps(comparison, indent=2), encoding="utf-8"
+    )
+    return {
+        "model_id": job["id"],
+        "model_sha256": active["sha256"],
+        "workspace": state["workspace"],
+        "browser": browser,
+    }
+
+
+def copy_source(source: Path, destination_root: Path) -> None:
+    destination_root.mkdir()
+    for name in PAYLOAD:
+        original, destination = source / name, destination_root / name
+        check(original.exists(), f"Required source payload is missing: {original}")
+        if original.is_dir():
+            shutil.copytree(
+                original,
+                destination,
+                symlinks=True,
+                ignore=shutil.ignore_patterns("__pycache__", "*.pyc", ".DS_Store"),
+            )
+        else:
+            shutil.copy2(original, destination)
+
+
 def verify(source: Path, work: Path, report: Path, browser: bool, evidence: dict) -> None:
     check(
         platform.system() in {"Darwin", "Windows"}, "Run this native verifier on macOS or Windows."
@@ -546,19 +663,7 @@ def verify(source: Path, work: Path, report: Path, browser: bool, evidence: dict
         work / "Desktop 中文",
         work / "下载 project 中文",
     )
-    copied.mkdir()
-    for name in PAYLOAD:
-        original, destination = source / name, copied / name
-        check(original.exists(), f"Required source payload is missing: {original}")
-        if original.is_dir():
-            shutil.copytree(
-                original,
-                destination,
-                symlinks=True,
-                ignore=shutil.ignore_patterns("__pycache__", "*.pyc", ".DS_Store"),
-            )
-        else:
-            shutil.copy2(original, destination)
+    copy_source(source, copied)
     environment = clean_environment(work, root, desktop)
     evidence["clean_path"] = environment["PATH"]
     evidence["desktop_entry_execution"] = (
@@ -768,6 +873,65 @@ def verify(source: Path, work: Path, report: Path, browser: bool, evidence: dict
                 evidence["restored_windows_cpp_runtime"] = windows_loaded_runtime(
                     restored["pid"], restored_root
                 )
+            training = training_verify(restored["url"], song, report, browser)
+            candidate_sha = training["model_sha256"]
+            code, custom_result = json_http(restored["url"] + "/api/v1/detect", audio=song)
+            custom_cli = cli(restored_wrapper, isolated_offline, "detect", str(song))
+            check(
+                code == 200
+                and custom_result["model"]["sha256"]
+                == custom_cli["model"]["sha256"]
+                == candidate_sha,
+                "Installed HTTP and CLI did not use the trained model",
+            )
+            cli(restored_wrapper, isolated_offline, "stop")
+            restart = cli(restored_wrapper, isolated_offline, "launch", "--no-browser")
+            _, restarted_health = json_http(restart["url"] + "/health")
+            check(
+                restarted_health["model"]["sha256"] == candidate_sha,
+                "The selected candidate was lost after restart",
+            )
+            cli(restored_wrapper, isolated_offline, "stop")
+            update_source = work / "Update source 中文"
+            copy_source(source, update_source)
+            with (update_source / "README.md").open("a", encoding="utf-8") as readme:
+                readme.write("\n<!-- Distinct payload for the native update check. -->\n")
+            before_update = json.loads((restored_root / "current.json").read_text())
+            run_native(
+                restored_wrapper,
+                ["update", "--source", str(update_source), "--no-launch"],
+                isolated_offline,
+                timeout=300,
+                log=report / "training-update.log",
+            )
+            after_update = json.loads((restored_root / "current.json").read_text())
+            check(
+                before_update["release"] != after_update["release"],
+                "Update did not switch releases",
+            )
+            restart = cli(restored_wrapper, isolated_offline, "launch", "--no-browser")
+            _, updated_health = json_http(restart["url"] + "/health")
+            history_status, history = json_http(restart["url"] + "/api/v1/training")
+            check(
+                updated_health["model"]["sha256"] == candidate_sha
+                and history_status == 200
+                and any(job["id"] == training["model_id"] for job in history["jobs"]),
+                "The update lost the selected candidate or training history",
+            )
+            checks["update_preserves_training_workspace_and_selection"] = True
+            code, switched = json_http(
+                restart["url"] + "/api/v1/training/models/builtin/activate", origin=restart["url"]
+            )
+            restored_cli = cli(restored_wrapper, isolated_offline, "detect", str(song))
+            check(
+                code == 200
+                and switched["model"]["sha256"]
+                == restored_cli["model"]["sha256"]
+                == result["model"]["sha256"],
+                "Restoring the built-in model failed",
+            )
+            evidence["training"] = training
+            checks["offline_training_comparison_and_model_switch"] = True
         finally:
             cli(restored_wrapper, isolated_offline, "stop")
         evidence["offline_bundle"] = {
@@ -834,6 +998,12 @@ def verify(source: Path, work: Path, report: Path, browser: bool, evidence: dict
             "Scoped uninstall did not remove only owned installation files; see scoped_uninstall evidence",
         )
         checks["scoped_uninstall_preserves_unrelated"] = True
+        retained = Path(training["workspace"]) / "runs" / training["model_id"] / "artifacts"
+        check(
+            (retained / "model.onnx").is_file() and (retained / "comparison.json").is_file(),
+            "Uninstall removed the separate training workspace",
+        )
+        checks["uninstall_preserves_training_workspace"] = True
 
     finally:
         occupied.close()

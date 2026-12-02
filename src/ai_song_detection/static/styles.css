@@ -155,6 +155,58 @@ h1 { margin: 0; font-size: clamp(48px, 5.4vw, 68px); font-weight: 500; letter-sp
 .site-footer { border-top: 1px solid var(--line); display: flex; justify-content: space-between; gap: 20px; padding-block: 23px; color: #7a857c; font-size: 9px; }
 .site-footer span:first-child { color: #51644f; font-weight: 550; }
 
+.site-header-actions, .site-nav { display: flex; align-items: center; gap: 18px; }
+.site-nav a { color: var(--muted); font-size: 12px; text-decoration: none; white-space: nowrap; }
+.site-nav a:hover, .site-nav a[aria-current="page"] { color: var(--ink); text-decoration: underline; text-underline-offset: 5px; }
+.detector-model-notice { margin: -12px 0 16px; color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
+.training-page { padding-bottom: 44px; }
+.training-page .intro { padding-bottom: 24px; }
+.training-page .intro-copy { max-width: 640px; }
+.training-panel h2 { margin: 0 0 8px; font-size: 20px; font-weight: 550; letter-spacing: -.4px; }
+.training-panel h3 { margin: 0 0 6px; font-size: 13px; font-weight: 650; }
+.training-panel p { margin: 0 0 16px; color: var(--muted); font-size: 13px; line-height: 1.6; }
+.training-panel .error-message { margin: 14px 0 0; color: #8d3c26; overflow-wrap: anywhere; }
+.training-panel .small-button { font-size: 12px; padding: 7px 10px; }
+.training-panel a.small-button:hover { background: #eaf0e2; }
+.dataset-layout { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin: 18px 0 14px; }
+.dataset-layout > div, .active-model-card { background: #f2f5ed; border: 1px solid var(--line); border-radius: 8px; padding: 13px; min-width: 0; }
+.dataset-layout ul { list-style: none; margin: 0; padding: 0; }
+.dataset-layout code, .training-panel p code { color: #39583a; font-size: 12px; overflow-wrap: anywhere; }
+.dataset-layout li + li { margin-top: 3px; }
+.dataset-location { display: grid; align-items: start; justify-items: start; border-top: 1px solid var(--line); padding-top: 13px; gap: 6px; }
+.dataset-location span, .active-model-card span { color: var(--muted); font-size: 11px; }
+.dataset-location code { font-size: 12px; min-width: 0; overflow-wrap: anywhere; user-select: all; }
+.dataset-location .small-button { margin-top: 4px; }
+.training-run { display: flex; flex-direction: column; align-items: stretch; }
+.active-model-card { display: grid; gap: 6px; justify-items: start; margin: 5px 0 16px; }
+.active-model-card strong { font-weight: 600; font-size: 14px; overflow-wrap: anywhere; }
+.active-model-card .training-warning { color: #795b29; margin: 0; }
+.training-progress { margin-top: 14px; display: grid; gap: 8px; justify-items: start; }
+.training-panel .training-progress p, .training-panel .training-feedback { margin: 0; font-size: 12px; overflow-wrap: anywhere; }
+.training-panel .training-feedback { margin-top: 12px; }
+.training-progress progress { width: 100%; min-height: 12px; accent-color: #527b32; }
+.training-report, .training-history { margin-top: 20px; }
+.training-toolbar { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.training-panel .training-report-warning { color: #795b29; background: #fff9ed; padding: 10px 12px; border-radius: 6px; }
+.run-tag { display: inline-block; border: 1px solid var(--line); border-radius: 5px; padding: 4px 8px; color: #39583a; font-size: 11px; overflow-wrap: anywhere; }
+.training-table-scroll { overflow-x: auto; margin-bottom: 11px; border: 1px solid var(--line); border-radius: 7px; }
+.training-table { width: 100%; border-collapse: collapse; font-size: 13px; font-variant-numeric: tabular-nums; }
+.training-table th, .training-table td { padding: 9px 12px; text-align: right; border-bottom: 1px solid var(--line); white-space: nowrap; }
+.training-table th:first-child { text-align: left; white-space: normal; overflow-wrap: anywhere; min-width: 150px; }
+.training-table thead { background: #edf2e7; }
+.training-table tbody th { font-weight: 550; }
+.training-table tr:last-child > * { border-bottom: 0; }
+.training-table tbody + tbody:not(:empty) { border-top: 1px solid var(--line); }
+.training-table td small { color: var(--muted); font-size: 10px; display: block; }
+.training-report details { color: var(--muted); font-size: 12px; margin: 12px 0 3px; }
+.training-report details summary { cursor: pointer; color: #39583a; }
+.training-report-actions { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; border-top: 1px solid var(--line); padding-top: 14px; margin-top: 14px; }
+.training-report-actions .analyze-button { width: auto; padding: 8px 13px; font-size: 13px; }
+.training-report-actions .export-actions { padding: 0; margin: 0; border: 0; }
+.training-history .track-info { row-gap: 4px; }
+.training-history .track-name { font-size: 14px; }
+.training-history .track-detail, .training-history .track-error { font-size: 12px; }
+
 @media (min-width: 1000px) {
   .intro { position: relative; }
   .intro-tags { position: absolute; right: 0; bottom: 44px; flex-direction: column; align-items: flex-end; }
@@ -177,6 +229,11 @@ h1 { margin: 0; font-size: clamp(48px, 5.4vw, 68px); font-weight: 500; letter-sp
   .context-grid h2 { grid-column: 1; margin-top: 6px; }
   .context-grid p { grid-column: 2; grid-row: 1 / span 2; }
   .site-footer { flex-direction: column; gap: 5px; padding-block: 20px; }
+  .site-header-actions { gap: 8px; align-items: flex-end; flex-direction: column; }
+  .site-nav { gap: 10px; }
+  .site-nav a { font-size: 11px; }
+  .training-panel { padding: 18px; }
+  .training-toolbar { flex-wrap: wrap; }
 }
 @media (max-width: 390px) {
   .service-status { max-width: 103px; }

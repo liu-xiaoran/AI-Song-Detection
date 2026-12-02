@@ -13,7 +13,7 @@ from pathlib import Path
 
 from fastapi.concurrency import run_in_threadpool
 
-from .detector import AnalysisCancelled, AudioError
+from .detector import AnalysisCancelled, AudioError, Detector
 
 logger = logging.getLogger(__name__)
 MAX_PENDING_JOBS = 9  # One running and at most eight waiting/uploading.
@@ -34,6 +34,7 @@ class Job:
     filename: str
     start: float
     duration: float
+    detector: Detector
     cancel: threading.Event = field(default_factory=threading.Event)
     touched: float = field(default_factory=time.monotonic)
 
@@ -77,7 +78,7 @@ class JobStore:
         self.pending += 1
         return True
 
-    def submit(self, directory, path, filename, start, duration):
+    def submit(self, directory, path, filename, start, duration, *, detector=None):
         identifier = secrets.token_urlsafe(24)
         timestamp = now()
         job = Job(
@@ -95,6 +96,7 @@ class JobStore:
             filename,
             start,
             duration,
+            self.detector if detector is None else detector,
         )
         self.jobs[identifier] = job
         self.queue.append(job)
@@ -170,7 +172,7 @@ class JobStore:
                     if job.cancel.is_set():
                         raise AnalysisCancelled()
                     result = await run_in_threadpool(
-                        self.detector.analyze,
+                        job.detector.analyze,
                         job.path,
                         filename=job.filename,
                         start_seconds=job.start,

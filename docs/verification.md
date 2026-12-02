@@ -1,5 +1,15 @@
 # Version 0.3.0 verification
 
+## Local training verification
+
+On 2026-12-02, the Apple Silicon verification checkout passed **183 Python tests** with two platform-specific skips, **15 browser logic tests**, Ruff checks, and source-distribution and wheel builds. The wheel was inspected for the training workflow and the bundled model.
+
+The [native smoke test](../scripts/desktop_smoke.py) passed **20 checks**. A separate managed installation restored from the offline bundle trained a candidate from labeled synthetic WAVs, produced ONNX and paired JSON/CSV test reports, and loaded the same selected model in the web UI, HTTP API, and installed CLI. The smoke test checked restart persistence, model selection and training history after a local-source update, restoration of the built-in model, and training workspace retention after uninstall. It exercised offline restore and training using `UV_OFFLINE=1` and deliberately failing proxy settings.
+
+A separate Chromium run checked the whole-test denominator on the comparison page and confirmed that a damaged candidate causes both the running service and installed-style CLI to fall back to the built-in model. The native verifier writes evidence and screenshots to its supplied `--report-dir`. The [CI workflow](../.github/workflows/ci.yml) runs the native training checks on macOS ARM64, macOS Intel, and Windows x64 and retains each platform's evidence.
+
+## November 2026 verification
+
 Date: 2026-11-11. Local platform: macOS ARM64, Python 3.12, CPU inference.
 
 ## Source and browser checks

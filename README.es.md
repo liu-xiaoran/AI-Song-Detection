@@ -4,7 +4,7 @@
 
 El inglés es el idioma principal del proyecto y el README en inglés es el documento de referencia; este archivo es su traducción al español, mientras que la interfaz y los comandos se mantienen en inglés.
 
-Analiza música localmente para detectar indicios de generación con IA mediante una interfaz web, una API HTTP o la línea de comandos. La aplicación utiliza el modelo fakeprint de [lofcz/ai-music-detector](https://github.com/lofcz/ai-music-detector), distribuido con licencia MIT, y se ejecuta en una CPU, sin GPU, API de inferencia de pago ni dependencias de entrenamiento.
+Analiza música localmente para detectar indicios de generación con IA mediante una interfaz web, una API HTTP o la línea de comandos. La aplicación utiliza el modelo fakeprint de [lofcz/ai-music-detector](https://github.com/lofcz/ai-music-detector), distribuido con licencia MIT, y se ejecuta en una CPU, sin GPU ni API de inferencia de pago.
 
 El pequeño modelo ONNX está incluido. El audio se procesa en el equipo que ejecuta la aplicación y no se envía a un servicio externo de detección.
 
@@ -22,6 +22,8 @@ El instalador prepara una instalación privada de Python, FFmpeg/ffprobe y las d
 Después de instalar, haz doble clic en el acceso **AI Song Detection** del escritorio. El lanzador inicia el servicio local, espera a que el modelo y el decodificador estén listos y abre el navegador predeterminado. Selecciona o arrastra varios archivos de audio y pulsa **Start queue**. Los archivos se procesan de uno en uno; cada elemento muestra el progreso de la carga, la fase de procesamiento y el estado de cancelación. Antes de añadir archivos, elige un punto de inicio y un intervalo de 10–300 segundos. Puedes volver a consultar los resultados de la sesión, copiarlos o descargarlos en JSON/CSV. Los inicios posteriores y la detección funcionan sin conexión. La copia instalada es independiente de la carpeta del código fuente descomprimido.
 
 Los clics repetidos vuelven a abrir la instancia existente. Si otra aplicación ocupa el puerto preferido, el lanzador elige uno disponible. Cerrar el navegador no detiene el detector; cuando termines, usa el acceso **Stop AI Song Detection** del escritorio o el comando `stop`.
+
+Para adaptar el detector con tus propias canciones etiquetadas, abre **Train a model** en la aplicación de escritorio instalada. Entrena localmente, compara ambos modelos en el mismo conjunto de prueba y decide si quieres activar el modelo candidato. Para actualizar una instalación anterior, ejecuta `update` con el comando instalado o ejecuta el instalador del archivo de código fuente más reciente. Consulta [Entrenamiento local](docs/training.md).
 
 macOS o Windows pueden mostrar una advertencia de origen o seguridad para los scripts descargados que no estén firmados. El instalador no desactiva Gatekeeper, SmartScreen ni las políticas de seguridad de la empresa. Estos instaladores mediante scripts no son paquetes de aplicación firmados para usuarios finales.
 
@@ -88,7 +90,7 @@ La puntuación de IA es la salida del modelo que utiliza la política de decisi�
 
 La interfaz web admite una cola de varios archivos; cada carga a la API acepta un archivo de hasta **100 MiB**, con al menos **10 segundos** de audio. Las extensiones admitidas son MP3, WAV, FLAC, M4A, AAC, OGG, Opus, AIFF/AIF y WMA, según la compatibilidad del decodificador. El audio debe ser mono o estéreo y tener una frecuencia de muestreo de 16–96 kHz. El análisis utiliza por defecto los **primeros 300 segundos**, con la opción de indicar un punto de inicio y una duración de 10–300 segundos. Los informes indican el intervalo realmente analizado y si se omitió parte del audio. Solo se ejecuta un análisis a la vez. La API de trabajos admite hasta nueve trabajos pendientes: uno en ejecución y ocho en espera o en proceso de carga; el endpoint síncrono devuelve 429 mientras está ocupado.
 
-El modelo está orientado a los artefactos de **Suno ≤ 5 y Udio ≤ 1.5**. La detección evalúa características del audio; la autoría, la titularidad de los derechos de autor y el historial de producción requieren sus propios registros de respaldo.
+El modelo incluido está orientado a los artefactos de **Suno ≤ 5 y Udio ≤ 1.5**. La autoría, la titularidad de los derechos de autor y el historial de producción requieren sus propios registros de respaldo.
 
 ## Referencia del modelo y coste de ejecución
 

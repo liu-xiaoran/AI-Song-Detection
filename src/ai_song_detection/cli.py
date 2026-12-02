@@ -280,9 +280,16 @@ def main() -> None:
 
         service = uvicorn.Server(
             uvicorn.Config(
-                app, host=args.host, port=args.port, workers=1, timeout_graceful_shutdown=75
+                app,
+                host=args.host,
+                port=args.port,
+                workers=1,
+                proxy_headers=False,
+                timeout_graceful_shutdown=75,
             )
         )
+        if os.environ.get("AI_SONG_DETECTION_INSTALL_DIR"):
+            app.state.training_port = args.port
 
         def request_shutdown():
             service.should_exit = True
@@ -312,6 +319,14 @@ def main() -> None:
 
     try:
         detector = Detector()
+        if os.environ.get("AI_SONG_DETECTION_INSTALL_DIR"):
+            from .model_selection import ModelSelection
+            from .training_worker import training_workspace
+
+            selection = ModelSelection(training_workspace(), detector)
+            detector = selection.detector
+            if selection.warning:
+                print(selection.warning, file=sys.stderr)
     except (RuntimeError, OSError) as exc:
         print(f"Detector initialization failed: {exc}", file=sys.stderr)
         raise SystemExit(1) from exc

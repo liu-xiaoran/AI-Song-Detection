@@ -4,7 +4,7 @@
 
 English is the primary project language, and this README is the source document for translations.
 
-Run AI music screening locally through a web interface, HTTP API, or command line. The application uses the MIT-licensed [lofcz/ai-music-detector](https://github.com/lofcz/ai-music-detector) fakeprint model and runs on a CPU, without a GPU, paid inference API, or training dependencies.
+Run AI music screening locally through a web interface, HTTP API, or command line. The application uses the MIT-licensed [lofcz/ai-music-detector](https://github.com/lofcz/ai-music-detector) fakeprint model and runs on a CPU without a GPU or paid inference API.
 
 The small ONNX model is included. Audio is processed on the machine running the application and is not sent to an external detection service.
 
@@ -22,6 +22,8 @@ The installer prepares private Python, FFmpeg/ffprobe, and application dependenc
 After installation, double-click the desktop **AI Song Detection** entry. The launcher starts the local service, waits for the model and decoder to be ready, and opens your default browser. Select or drop multiple audio files and choose **Start queue**. Files run serially; each item shows upload progress, processing stage, and cancellation status. Choose a start offset and 10–300-second window before adding files. Session results can be revisited, copied, or downloaded as JSON/CSV. Later launches and detection work offline. The installed copy is independent of the extracted source folder.
 
 Repeated clicks reopen the existing instance. If the preferred port is occupied by another application, the launcher chooses an available port. Closing the browser does not stop the detector; use the desktop **Stop AI Song Detection** entry or the `stop` command when finished.
+
+To adapt the detector with your own labeled songs, open **Train a model** in the installed desktop app. Train locally, compare both models on the same test set, and choose whether to enable the candidate. To update an older installation, run `update` from the installed command wrapper or run the installer from the latest source archive. See [Local training](docs/training.md).
 
 macOS or Windows may show an origin or security warning for unsigned downloaded scripts. The installer does not disable Gatekeeper, SmartScreen, or enterprise security policy. These script installers are not signed consumer application packages.
 
@@ -88,7 +90,7 @@ The AI score is the model output used by the decision policy above. Reports incl
 
 The web interface accepts a multi-file queue; each API upload accepts one file up to **100 MiB**, with at least **10 seconds** of audio. Supported extensions are MP3, WAV, FLAC, M4A, AAC, OGG, Opus, AIFF/AIF, and WMA, subject to decoder support. Audio must be mono or stereo at 16–96 kHz. Analysis defaults to the **first 300 seconds**, with an optional start offset and 10–300-second duration. Reports disclose the actual analyzed interval and whether audio was omitted. Only one analysis runs at a time. The jobs API admits up to nine pending jobs (one running plus eight waiting/uploading); the synchronous endpoint returns 429 while busy.
 
-The model targets artifacts from **Suno ≤ 5 and Udio ≤ 1.5**. Detection assesses audio features; authorship, copyright ownership, and production history require their own supporting records.
+The built-in model targets artifacts from **Suno ≤ 5 and Udio ≤ 1.5**. Authorship, copyright ownership, and production history require their own supporting records.
 
 ## Model reference and runtime cost
 

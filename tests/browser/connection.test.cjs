@@ -7,6 +7,7 @@ const test = require("node:test");
 const vm = require("node:vm");
 
 const source = fs.readFileSync(path.join(__dirname, "../../src/ai_song_detection/static/app.js"), "utf8");
+const trainingSource = fs.readFileSync(path.join(__dirname, "../../src/ai_song_detection/static/training.js"), "utf8");
 const healthy = { app_id: "ai-song-detection", model_loaded: true, ffmpeg_available: true, instance_id: "instance-1" };
 const tick = () => new Promise(setImmediate);
 const report = (filename = "track.wav") => ({
@@ -303,4 +304,154 @@ test("invalid window settings and invalid files do not discard valid queue entri
   assert.equal(app.run("tracks.length"), 2);
   assert.match(app.get("error-message").textContent, /empty/);
   assert.equal(app.get("detection-result").hidden, true);
+});
+
+test("detector displays the active model and links to training only when available", async () => {
+  const app = harness(async () => response({
+    ...healthy, training_available: true,
+    model: { name: "Self-trained fakeprint model", version: "test-candidate" },
+  }));
+  await tick();
+  assert.equal(app.get("training-navigation").hidden, false);
+  assert.match(app.get("detector-model").textContent, /Self-trained fakeprint model test-candidate/);
+  app.context.fetch = async () => response({ ...healthy, training_available: false, model_warning: "Using the built-in model." });
+  await app.run("checkHealth()");
+  assert.equal(app.get("training-navigation").hidden, true);
+  assert.equal(app.get("detector-model-warning").textContent, "Using the built-in model.");
+});
+
+function trainingHarness(fetch) {
+  const elements = new Map();
+  const get = (id) => {
+    if (!elements.has(id)) elements.set(id, element());
+    return elements.get(id);
+  };
+  const context = vm.createContext({
+    document: { getElementById: get, createElement: element },
+    window: { addEventListener() {} },
+    fetch, AbortSignal, setInterval() {},
+  });
+  vm.runInContext(trainingSource, context);
+  return { get, poll: () => vm.runInContext("pollJob()", context) };
+}
+
+const trainingPath = "/api/v1/training";
+const candidateId = "abc12345".repeat(4);
+const datasetPath = "/private/AI Song Detection Training/datasets";
+const job = (status, phase, completed = 0, total = 0) => ({ id: candidateId, status, phase, completed, total, created_at: "2026-12-02T00:00:00Z" });
+
+test("training is gated to the desktop workspace", async () => {
+  const used = [];
+  const app = trainingHarness(async (url) => {
+    used.push(url);
+    return response({ detail: { message: "Local training is unavailable." } }, false, 404);
+  });
+  await tick();
+  assert.deepEqual(used, [trainingPath]);
+  assert.equal(app.get("training-workspace").hidden, true);
+  assert.match(app.get("training-connection-message").textContent, /desktop launcher/);
+  app.get("start-training").click();
+  await tick();
+  assert.deepEqual(used, [trainingPath]);
+});
+
+test("one-click training compares models, shows artifacts, and switches models explicitly", async () => {
+  const aiDetection = "ai_detection_rate_of_comparable_ai";
+  const allDecisions = "correct_decisions_of_all_inputs";
+  const testSet = (rate, accuracy) => ({
+    total: 4, completed: 3,
+    metrics: { [aiDetection]: rate, [aiDetection + "_denominator"]: 2, [allDecisions]: accuracy },
+  });
+  const baseline = testSet(0.5, 0.5);
+  const candidate = testSet(1, 0.75);
+  const delta = { [aiDetection]: 0.5, [allDecisions]: 0.25 };
+  let status = null;
+  let active = "builtin";
+  const requests = [];
+  const app = trainingHarness(async (url, { method = "GET" }) => {
+    requests.push([method, url]);
+    if (url === trainingPath) return response({ dataset_path: datasetPath, active_model_id: active, jobs: status ? [status] : [] });
+    if (url.endsWith("/open-dataset")) return response({ opened: true });
+    if (url.endsWith("/jobs")) {
+      status = job("queued", "scanning");
+      return response(status, true, 202);
+    }
+    if (url.endsWith("/comparison.json")) {
+      return response({
+        baseline, candidate, delta, by_generator: { "Suno-v5": { baseline, candidate, delta } },
+        by_cohort: { known: { baseline, candidate, delta } }, warnings: ["Small test set"],
+        paired_outcomes: { comparable: 3, correct_gains: 1, correct_losses: 0 },
+      });
+    }
+    if (url.endsWith("/activate")) {
+      active = url.split("/").at(-2);
+      return response({ model: { model_id: active } });
+    }
+    assert.equal(url, `${trainingPath}/jobs/${candidateId}`);
+    return response(status);
+  });
+  await tick();
+  assert.equal(app.get("dataset-path").textContent, datasetPath);
+  assert.equal(app.get("training-workspace").hidden, false);
+  app.get("open-dataset").click();
+  await tick();
+  assert.match(app.get("training-feedback").textContent, /folder opened/);
+  app.get("start-training").click();
+  await tick();
+  assert.equal(app.get("start-training").disabled, true);
+  status = job("running", "training", 4, 20);
+  await app.poll();
+  assert.equal(app.get("training-stage").textContent, "Fitting the candidate model · 4 of 20 iterations");
+  assert.equal(app.get("training-progress-bar").value, 4);
+  status = job("completed", "exporting", 1, 1);
+  await app.poll();
+  assert.equal(app.get("training-report").hidden, false);
+  assert.equal(app.get("training-report-warning").textContent, "Small test set");
+  assert.match(app.get("training-paired-outcomes").textContent, /3 paired results.*correct on 1.*lost 0/);
+  const rate = app.get("training-metrics").children[0];
+  assert.deepEqual(rate.children.map((cell) => cell.textContent), ["AI detection rate", "50%", "100%", "+50.0 pp"]);
+  assert.equal(rate.children[1].children[0].textContent, "n = 2");
+  const allSongs = app.get("training-metrics").children[3];
+  assert.deepEqual(allSongs.children.map((cell) => cell.textContent), [
+    "Correct decisions across all test songs", "50%", "75%", "+25.0 pp",
+  ]);
+  assert.equal(allSongs.children[1].children[0].textContent, "n = 4");
+  assert.equal(app.get("training-cohorts").children[0].children[0].textContent, "Known generators");
+  assert.equal(app.get("training-generators").children[0].children[0].textContent, "Suno-v5");
+  assert.equal(app.get("candidate-onnx").href, `${trainingPath}/jobs/${candidateId}/artifacts/model.onnx`);
+  assert.equal(app.get("comparison-csv").href, `${trainingPath}/jobs/${candidateId}/artifacts/comparison.csv`);
+  assert.equal(app.get("training-active-model").textContent, "Built-in model");
+  app.get("activate-model").click();
+  await tick();
+  assert.equal(app.get("training-active-model").textContent, "Trained model abc12345");
+  assert.equal(app.get("activate-model").disabled, true);
+  assert.equal(app.get("restore-builtin").hidden, false);
+  app.get("restore-builtin").click();
+  await tick();
+  assert.equal(app.get("training-active-model").textContent, "Built-in model");
+  assert.deepEqual(requests.filter(([method]) => method === "POST").map(([, url]) => url), [
+    `${trainingPath}/open-dataset`, `${trainingPath}/jobs`,
+    `${trainingPath}/models/${candidateId}/activate`, `${trainingPath}/models/builtin/activate`,
+  ]);
+});
+
+test("reopened training resumes progress and waits for cancellation to finish", async () => {
+  let status = job("running", "extracting_train", 2, 9);
+  const app = trainingHarness(async (url) => {
+    if (url === trainingPath) return response({ dataset_path: datasetPath, active_model_id: "builtin", jobs: [status] });
+    if (url.endsWith("/cancel")) status = { ...status, status: "cancelling" };
+    return response(status);
+  });
+  await tick();
+  assert.equal(app.get("training-stage").textContent, "Extracting training features · 2 of 9 songs");
+  app.get("cancel-training").click();
+  await tick();
+  assert.equal(app.get("training-stage").textContent, "Cancelling training · 2 of 9 songs");
+  assert.equal(app.get("start-training").disabled, true);
+  assert.equal(app.get("cancel-training").disabled, true);
+  status = { ...status, status: "cancelled" };
+  await app.poll();
+  assert.equal(app.get("start-training").disabled, false);
+  assert.equal(app.get("cancel-training").hidden, true);
+  assert.equal(app.get("training-stage").textContent, "Training cancelled");
 });

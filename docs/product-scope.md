@@ -14,7 +14,9 @@ The main interface provides a serial multi-song queue, stage/cancellation contro
 
 The script installers do not modify global PATH or disable system security protections. Unsigned-download warnings and enterprise restrictions may still apply. An installer entry point and source tests do not by themselves prove successful installation on every supported platform; see [Verification](verification.md).
 
-The detector analyzes spectral fakeprint features in a selected 10–300-second window (default: the first 300 seconds) of a recording. It targets known Suno ≤ 5 and Udio ≤ 1.5 artifacts and returns a screening assessment for that window. Generator identification, passage localization, authorship, and copyright decisions are outside the project's scope.
+The detector analyzes spectral fakeprint features in a selected 10–300-second window (default: the first 300 seconds) of a recording. The built-in model targets known Suno ≤ 5 and Udio ≤ 1.5 artifacts and returns a screening assessment for that window. Generator identification, passage localization, authorship, and copyright decisions are outside the project's scope.
+
+The installed desktop app can adapt the detector using user-supplied labeled songs. The [local training workflow](training.md) compares a candidate with the built-in model on the same independent test set, then lets the user activate the candidate or restore the built-in model.
 
 ## Inputs
 
@@ -49,4 +51,4 @@ Begin binary evaluation with fully AI-generated and human-created recordings. Us
 
 ## Data handling and deployment scope
 
-Inference runs on the application host. Uploaded audio is held in temporary storage and removed when request or queued work finishes; there is no results database or training pipeline. The server has no authentication and defaults to localhost. Public or shared deployment requires a separate access, transport, resource, and retention design; see [Operations](operations.md).
+Inference runs on the application host. Detection uploads are held in temporary storage and removed when processing finishes. Desktop training reads the four labeled local folders and keeps datasets, candidate models, and comparison reports in a separate per-installation workspace. The server defaults to localhost, and the training routes are available through the managed desktop service. Public or shared detection requires a separate access, transport, resource, and retention design. See [Operations](operations.md).

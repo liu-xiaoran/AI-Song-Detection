@@ -161,3 +161,35 @@ def test_extreme_finite_window_start_is_an_audio_error_instead_of_overflow(tmp_p
     with pytest.raises(AudioError) as error:
         load_audio(audio, start_seconds=1e308)
     assert error.value.code == "audio_too_short"
+
+
+def test_queued_uploads_keep_the_detector_selected_at_admission():
+    class NamedDetector:
+        def __init__(self, name):
+            self.name = name
+
+        def analyze(self, path, **kwargs):
+            return {"model": self.name}
+
+    async def scenario():
+        original = NamedDetector("built-in")
+        candidate = NamedDetector("candidate")
+        lock = asyncio.Lock()
+        store = JobStore(original, lock)
+
+        def submit(detector):
+            assert store.reserve()
+            workspace = tempfile.TemporaryDirectory()
+            path = Path(workspace.name) / "song.wav"
+            return store.submit(workspace, path, path.name, 0, 300, detector=detector)["id"]
+
+        try:
+            async with lock:
+                first = submit(original)
+                second = submit(candidate)
+            assert (await wait_for(store, first, "completed"))["result"]["model"] == "built-in"
+            assert (await wait_for(store, second, "completed"))["result"]["model"] == "candidate"
+        finally:
+            await store.close()
+
+    asyncio.run(scenario())

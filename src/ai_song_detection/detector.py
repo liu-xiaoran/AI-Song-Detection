@@ -18,6 +18,7 @@ import threading
 import time
 import uuid
 from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from functools import lru_cache
 from pathlib import Path
@@ -43,6 +44,8 @@ MEDIA_DEMUXERS = "wav,mp3,flac,ogg,mov,aac,aiff,asf"
 MODEL_SHA256 = "af7a75c6ed457bc5b6941c8bc76aa06a66d48de40db944b761ed2bebfc0fbbd3"
 UPSTREAM_COMMIT = "6ba389e94a179ac90f3eb134b741ef37baa30434"
 ASSETS = Path(__file__).parent / "assets"
+FEATURE_COUNT = 3585
+FEATURE_VERSION = "fakeprint-v1"
 DECISION_POLICY = {
     "id": "fakeprint-screening-v1",
     "version": 1,
@@ -313,38 +316,140 @@ def load_audio(
         return _ffmpeg_decode(path, start_seconds, duration_seconds, cancel_event)
 
 
+@dataclass(frozen=True, slots=True)
+class AudioFeatures:
+    features: np.ndarray
+    sha256: str
+    size_bytes: int
+    audio_duration: float
+    analyzed_duration: float
+
+
+def extract_features(
+    path: str | Path,
+    *,
+    start_seconds: float = 0,
+    duration_seconds: float = MAX_DURATION,
+    cancel_event: threading.Event | None = None,
+    progress: Callable[[str], None] | None = None,
+) -> AudioFeatures:
+    """Read one stable audio input using the detector's preprocessing."""
+    path = Path(path).resolve()
+    validate_window(start_seconds, duration_seconds)
+
+    def stage(name):
+        check_cancelled(cancel_event)
+        if progress:
+            progress(name)
+
+    if not path.is_file():
+        raise AudioError("Audio file not found or not a regular file.", "file_not_found")
+    stage("hashing")
+    digest = hashlib.sha256()
+    try:
+        before = path.stat()
+        with path.open("rb") as source:
+            while chunk := source.read(1024 * 1024):
+                check_cancelled(cancel_event)
+                digest.update(chunk)
+    except OSError:
+        raise AudioError("Audio file could not be read.", "file_not_found") from None
+    stage("decoding")
+    audio, sample_rate, duration = load_audio(path, start_seconds, duration_seconds, cancel_event)
+    stage("preprocessing")
+    if len(audio) / sample_rate < MIN_DURATION:
+        raise AudioError("At least 10 seconds of audio is required.", "audio_too_short")
+    if not np.isfinite(audio).all():
+        raise AudioError("Audio contains non-finite samples.")
+    converted = resample(audio, sample_rate)[: int(duration_seconds * SAMPLE_RATE)]
+    mono = converted.mean(axis=1, dtype=np.float32)
+    if float(np.sqrt(np.mean(mono.astype(np.float64) ** 2))) < 1e-5:
+        raise AudioError("The audio is silent or too quiet to analyze.", "insufficient_audio")
+    features = compute_fakeprint(mono)
+    if not np.isfinite(features).all() or np.max(features) < 0.01:
+        raise AudioError("The audio has insufficient spectral evidence.", "insufficient_audio")
+    try:
+        after = path.stat()
+    except OSError:
+        after = None
+    if after is None or (before.st_size, before.st_mtime_ns, before.st_ino) != (
+        after.st_size,
+        after.st_mtime_ns,
+        after.st_ino,
+    ):
+        raise AudioError(
+            "The input changed during analysis. Retry with a stable file.", "input_changed"
+        )
+    return AudioFeatures(
+        features, digest.hexdigest(), before.st_size, duration, len(mono) / SAMPLE_RATE
+    )
+
+
+def classify_score(score: float) -> str:
+    if score > DECISION_POLICY["ai_above"]:
+        return "likely_ai_generated"
+    if score < DECISION_POLICY["human_below"]:
+        return "likely_human_created"
+    return "uncertain"
+
+
 class Detector:
     """One eagerly loaded model session, reusable for multiple local files."""
 
-    def __init__(self) -> None:
-        model_path = ASSETS / "ai_music_detector.onnx"
+    def __init__(
+        self, *, model_path: Path | None = None, model_info: dict[str, str] | None = None
+    ) -> None:
+        if (model_path is None) != (model_info is None):
+            raise ValueError("A custom model requires both a model path and verified metadata.")
+        model_name = "bundled" if model_info is None else "custom"
+        path = ASSETS / "ai_music_detector.onnx" if model_path is None else model_path
+        expected_sha256 = MODEL_SHA256 if model_info is None else model_info["sha256"]
         try:
-            digest = hashlib.sha256(model_path.read_bytes()).hexdigest()
+            payload = path.read_bytes()
         except OSError:
-            raise RuntimeError(
-                "The bundled detector model is missing. Reinstall the package."
-            ) from None
-        if digest != MODEL_SHA256:
-            raise RuntimeError("The bundled detector model failed its checksum verification.")
+            raise RuntimeError(f"The {model_name} detector model could not be read.") from None
+        digest = hashlib.sha256(payload).hexdigest()
+        if digest != expected_sha256:
+            raise RuntimeError(f"The {model_name} detector model failed its checksum verification.")
         options = ort.SessionOptions()
         options.intra_op_num_threads = 1
         options.inter_op_num_threads = 1
         try:
             self.session = ort.InferenceSession(
-                str(model_path), sess_options=options, providers=["CPUExecutionProvider"]
+                payload, sess_options=options, providers=["CPUExecutionProvider"]
             )
         except Exception as exc:
-            raise RuntimeError("The bundled ONNX model could not be loaded.") from exc
+            raise RuntimeError(f"The {model_name} ONNX model could not be loaded.") from exc
         inputs = self.session.get_inputs()
-        if len(inputs) != 1 or inputs[0].shape[1] != 3585:
-            raise RuntimeError("The detector model has an unsupported input shape.")
+        outputs = self.session.get_outputs()
+        if (
+            len(inputs) != 1
+            or inputs[0].type != "tensor(float)"
+            or len(inputs[0].shape) != 2
+            or inputs[0].shape[1] != FEATURE_COUNT
+            or len(outputs) != 1
+            or outputs[0].type != "tensor(float)"
+            or len(outputs[0].shape) != 2
+            or outputs[0].shape[1] != 1
+        ):
+            raise RuntimeError("The detector model has an unsupported input or output.")
         self.input_name = inputs[0].name
-        self.model = {
-            "name": "lofcz/ai-music-detector (fakeprint)",
-            "version": "1.0.0",
-            "sha256": digest,
-            "upstream_commit": UPSTREAM_COMMIT,
-        }
+        self.model = (
+            dict(model_info)
+            if model_info is not None
+            else {
+                "name": "lofcz/ai-music-detector (fakeprint)",
+                "version": "1.0.0",
+                "sha256": digest,
+                "upstream_commit": UPSTREAM_COMMIT,
+            }
+        )
+
+    def score(self, features: np.ndarray) -> float:
+        score = float(self.session.run(None, {self.input_name: features[None, :]})[0][0, 0])
+        if not math.isfinite(score) or not 0 <= score <= 1:
+            raise RuntimeError("The model returned an invalid score.")
+        return score
 
     def analyze(
         self,
@@ -358,60 +463,38 @@ class Detector:
     ) -> dict:
         started = time.perf_counter()
         path = Path(path).resolve()
-        validate_window(start_seconds, duration_seconds)
-
-        def stage(name):
-            check_cancelled(cancel_event)
-            if progress:
-                progress(name)
-
-        if not path.is_file():
-            raise AudioError("Audio file not found or not a regular file.", "file_not_found")
-        stage("hashing")
-        digest = hashlib.sha256()
-        try:
-            before = path.stat()
-            with path.open("rb") as source:
-                while chunk := source.read(1024 * 1024):
-                    check_cancelled(cancel_event)
-                    digest.update(chunk)
-        except OSError:
-            raise AudioError("Audio file could not be read.", "file_not_found") from None
-        stage("decoding")
-        audio, sample_rate, duration = load_audio(
-            path, start_seconds, duration_seconds, cancel_event
+        audio = extract_features(
+            path,
+            start_seconds=start_seconds,
+            duration_seconds=duration_seconds,
+            cancel_event=cancel_event,
+            progress=progress,
         )
-        stage("preprocessing")
-        if len(audio) / sample_rate < MIN_DURATION:
-            raise AudioError("At least 10 seconds of audio is required.", "audio_too_short")
-        if not np.isfinite(audio).all():
-            raise AudioError("Audio contains non-finite samples.")
-        converted = resample(audio, sample_rate)[: int(duration_seconds * SAMPLE_RATE)]
-        mono = converted.mean(axis=1, dtype=np.float32)
-        if float(np.sqrt(np.mean(mono.astype(np.float64) ** 2))) < 1e-5:
-            raise AudioError("The audio is silent or too quiet to analyze.", "insufficient_audio")
-        features = compute_fakeprint(mono)
-        if not np.isfinite(features).all() or np.max(features) < 0.01:
-            raise AudioError("The audio has insufficient spectral evidence.", "insufficient_audio")
-        stage("inference")
-        score = float(self.session.run(None, {self.input_name: features[None, :]})[0][0, 0])
         check_cancelled(cancel_event)
-        if not math.isfinite(score) or not 0 <= score <= 1:
-            raise RuntimeError("The model returned an invalid score.")
+        if progress:
+            progress("inference")
+        score = self.score(audio.features)
+        check_cancelled(cancel_event)
         warnings = [
             "The AI score is an uncalibrated model output, not a verified probability.",
-            "This detector targets known Suno/Udio artifacts; other generators and mixed audio are not validated.",
         ]
-        if 0.4 <= score <= 0.6:
-            assessment = "uncertain"
+        if self.model.get("source") == "custom":
+            warnings.append(
+                "The custom model was evaluated on a locally labeled test set. "
+                "See its comparison report for the measured coverage."
+            )
+        else:
+            warnings.append(
+                "This detector targets known Suno/Udio artifacts; other generators and mixed audio are not validated."
+            )
+        assessment = classify_score(score)
+        if assessment == "uncertain":
             warnings.append(
                 "The 0.4-0.6 uncertainty band is a product policy, not a validated accuracy threshold."
             )
-        else:
-            assessment = "likely_ai_generated" if score > 0.6 else "likely_human_created"
-        analyzed_duration = len(mono) / SAMPLE_RATE
+        analyzed_duration = audio.analyzed_duration
         analyzed_end = start_seconds + analyzed_duration
-        truncated = start_seconds > 0 or duration > analyzed_end + 1 / SAMPLE_RATE
+        truncated = start_seconds > 0 or audio.audio_duration > analyzed_end + 1 / SAMPLE_RATE
         if truncated:
             if start_seconds == 0 and duration_seconds == MAX_DURATION:
                 warnings.append("Only the first 300 seconds of this file were analyzed.")
@@ -420,16 +503,9 @@ class Detector:
                     f"Only the selected segment {start_seconds:g}-{analyzed_end:g} seconds was analyzed; "
                     "this is not a whole-song or time-localized authorship verdict."
                 )
-        after = path.stat()
-        if (before.st_size, before.st_mtime_ns, before.st_ino) != (
-            after.st_size,
-            after.st_mtime_ns,
-            after.st_ino,
-        ):
-            raise AudioError(
-                "The input changed during analysis. Retry with a stable file.", "input_changed"
-            )
-        stage("complete")
+        check_cancelled(cancel_event)
+        if progress:
+            progress("complete")
         return {
             "filename": Path(filename or path.name).name,
             "assessment": assessment,
@@ -438,14 +514,14 @@ class Detector:
             "upstream_binary_threshold": 0.5,
             "decision_policy": dict(DECISION_POLICY),
             "report_id": str(uuid.uuid4()),
-            "input_sha256": digest.hexdigest(),
-            "input_size_bytes": before.st_size,
+            "input_sha256": audio.sha256,
+            "input_size_bytes": audio.size_bytes,
             "application_version": __version__,
             "analyzed_at": datetime.now(timezone.utc).isoformat(),
             "analyzed_start_seconds": round(start_seconds, 4),
             "analyzed_end_seconds": round(analyzed_end, 4),
             "requested_duration_seconds": duration_seconds,
-            "audio_duration_seconds": round(duration, 4),
+            "audio_duration_seconds": round(audio.audio_duration, 4),
             "analyzed_duration_seconds": round(analyzed_duration, 4),
             "truncated": truncated,
             "processing_time_ms": round((time.perf_counter() - started) * 1000, 2),

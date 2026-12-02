@@ -99,6 +99,8 @@ ai-song-detection shell-setup --directory "$HOME/.local/bin"
 
 `update` reads the main-branch commit of this project's own GitHub repository, then downloads that exact SHA over HTTPS. It uses the same locked installer, candidate checks, rollback behavior, and component checksum checks. This is a commit-pinned source update, not a signed release channel. A local `--source` supports a reviewed source tree. Changed bootstrap versions may require downloading the source and running Install again.
 
+Stop and relaunch the managed service after updating to load the new installed code. The desktop version supports [local training and comparison](training.md). Its workspace is a sibling of the install directory and is preserved by update, cleanup, and uninstall. Offline bundles carry training dependencies. Back up your training workspace separately to preserve its songs and runs.
+
 `cleanup` lists paths and reclaimable bytes. Current, executing, and identified active releases are protected. An unidentified or legacy active service conservatively protects all releases. `--cache` also removes downloaded archives and package caches. Create and test an offline bundle before clearing these caches. After clearing them, offline reinstall capability requires repopulating the complete caches online and testing a restore; creating another bundle alone does not restore missing dependencies. `uninstall --apply` first requests authenticated shutdown, removes owned application directories and unchanged registered shortcuts, and preserves unknown top-level files. Windows runtime deletion is deferred until the CLI exits and reports a result-file path. These operations never kill a process merely because its PID was saved in old state.
 
 To prepare an offline installer on an already installed machine:
@@ -134,7 +136,7 @@ Successful requests return HTTP 200 with these fields:
 | `analyzed_duration_seconds` | Duration actually analyzed, capped at 300 seconds. |
 | `truncated` | Whether any original audio was omitted, before or after the selected interval. |
 | `processing_time_ms` | Hash, decode, preprocess, and inference elapsed time; excludes HTTP upload and response transfer. |
-| `model` | `name`, `version`, `sha256`, and `upstream_commit`. |
+| `model` | `name`, `version`, `sha256`, and `upstream_commit`. A self-trained model adds `source: "custom"` and `model_id`. |
 | `warnings` | Analysis notices, score interpretation, and selected-window coverage. |
 
 Scores below 0.4 produce `likely_human_created`; scores above 0.6 produce `likely_ai_generated`; both endpoints and the values between them produce `uncertain`.
@@ -149,7 +151,9 @@ curl -X POST http://127.0.0.1:8000/api/v1/jobs/JOB_ID/cancel
 
 Upload returns 202 with `id`, `status`, `stage`, `created_at`, `updated_at`, `result`, and `error`. Polling and cancel return the same structure with no-store headers. Status is `queued`, `running`, `cancelling`, `completed`, `failed`, or `cancelled`. Stages are `queued`, `hashing`, `decoding`, `preprocessing`, `inference`, and `complete`; stage is not a percentage. Completed jobs contain the result contract above; failures contain `error: {code,message}`. Cancellation is idempotent; only terminal `cancelled` confirms the worker has ended. Unknown/expired IDs return 404 `job_not_found`. Reports are memory-only, retained for one hour and at most 100 terminal jobs; restart loses them. Audio is removed when a job ends. A temporary-file cleanup failure is reported as `cleanup_failed`; admission pauses while cleanup is retried, rather than losing the worker or accumulating more uploads.
 
-`GET /health` returns `app_id`, `instance_id`, `pid`, `status`, application `version`, `model_loaded`, and `ffmpeg_available`, with a no-store cache header. `app_id` is `ai-song-detection`; every service startup has a fresh instance ID, including foreground operation; this lets clients distinguish a restart after an ambiguous network failure. HTTP 200 means model and both FFmpeg executables are available; HTTP 503 reports `degraded` if a required capability is missing. Availability checks do not prove that every codec works. `GET /docs` provides interactive documentation and `GET /openapi.json` exposes the schema.
+`GET /health` returns `app_id`, `instance_id`, `pid`, `status`, application `version`, `model_loaded`, `ffmpeg_available`, `training_available`, active `model` metadata, and `model_warning` when fallback occurs, with a no-store cache header. `app_id` is `ai-song-detection`. Every service startup has a fresh instance ID so clients can distinguish a restart after an ambiguous network failure. HTTP 200 means the detector and both FFmpeg executables are available. HTTP 503 reports `degraded` if a required capability is missing. `GET /docs` provides interactive documentation and `GET /openapi.json` exposes the schema.
+
+The managed desktop service and installed command wrapper use the model selected in **Train a model**. The HTTP service fixes the model when it accepts a detection request or queued job. Foreground `serve` uses the bundled detector.
 
 The main page polls readiness every five seconds while visible, and checks again before submitting audio. Connection loss disables analysis and presents `Retry connection`; selected files remain available after reconnecting. A request failure does not leave a previous result displayed as the new result.
 
@@ -189,7 +193,7 @@ CLI JSON errors contain `filename`, `error`, and `code`. Any failed input produc
 
 ## Storage, access, and deployment boundaries
 
-The application does not send audio to an external API, retain a results database, or train on uploads. Multipart processing may spool to temporary storage. Request/job-scoped uploads and decoder temporary files are closed and removed after processing, including handled errors. A process crash or forced termination may leave temporary files for the operating system or operator to clean up. This is cleanup behavior, not a secure-erasure guarantee.
+Detection runs on the application host. Multipart processing may spool to temporary storage. Request/job-scoped uploads and decoder temporary files are closed and removed after processing, including handled errors. A process crash or forced termination may leave temporary files for the operating system or operator to clean up. Local training uses its own persistent folders for songs and reports and is available only in the managed desktop service, bound to loopback.
 
 There is no authentication. Localhost is the default intended scope. Cross-origin browser POSTs are rejected, but this is not an authentication mechanism. Binding with `--host 0.0.0.0` exposes the unauthenticated service to reachable machines; it does not configure TLS, firewall rules, access controls, or prove LAN reachability.
 

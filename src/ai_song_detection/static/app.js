@@ -221,7 +221,9 @@ function showResult(data) {
   byId("analyzed-coverage").textContent = `Coverage: ${duration(start)} to ${duration(end)} of ${duration(data.audio_duration_seconds)}. ${fullCoverage ? "The full track was screened." : "The rest of the track was not screened."}`;
   byId("report-id").textContent = data.report_id || "Unavailable";
   byId("input-sha256").textContent = data.input_sha256 || "Unavailable";
-  byId("report-model").textContent = `${data.model?.name || "Unknown"} ${data.model?.version || ""}`.trim();
+  const model = data.model;
+  const modelLabel = `${model?.name || "Unknown"} ${model?.version || ""}`.trim();
+  byId("report-model").textContent = model?.sha256 ? `${modelLabel} · SHA-256 ${model.sha256}` : modelLabel;
   const policy = data.decision_policy;
   byId("report-policy").textContent = policy ? `${policy.id} ${policy.version} · human below ${policy.human_below}, AI above ${policy.ai_above} · ${policy.validated ? "validated" : "not independently validated"}` : "Unavailable";
   byId("report-time").textContent = data.analyzed_at || "Unavailable";
@@ -416,6 +418,19 @@ function setConnection(ready, message) {
   byId("connection-notice").hidden = ready;
   renderTracks();
 }
+function showActiveModel(health) {
+  byId("training-navigation").hidden = health?.training_available !== true;
+  const model = health?.model;
+  const display = byId("detector-model");
+  display.hidden = !model?.name;
+  if (model?.name) {
+    const version = model.version ? ` ${model.version}` : "";
+    display.textContent = `Active model · ${model.name}${version}`;
+  }
+  const warning = byId("detector-model-warning");
+  warning.hidden = !health?.model_warning;
+  warning.textContent = health?.model_warning || "";
+}
 function checkHealth() {
   if (healthCheck) return healthCheck;
   retryConnection.disabled = true;
@@ -430,9 +445,11 @@ function checkHealth() {
         processStatus.textContent = "Detector restarted. You can retry failed tracks or start the remaining queue.";
       }
       if (ready) serverInstance = health.instance_id || serverInstance;
+      showActiveModel(ready ? health : null);
       setConnection(Boolean(ready), ready ? "Detector ready" : "Detector unavailable");
       return Boolean(ready);
     } catch {
+      showActiveModel(null);
       setConnection(false, "Connection unavailable");
       return false;
     } finally { retryConnection.disabled = false; healthCheck = null; }

@@ -10,6 +10,8 @@ class ModelInfo(BaseModel):
     version: str
     sha256: str
     upstream_commit: str
+    source: Literal["custom"] | None = None
+    model_id: str | None = None
 
 
 class DecisionPolicy(BaseModel):

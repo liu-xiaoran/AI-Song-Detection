@@ -2,7 +2,7 @@
 
 ## Model and coverage
 
-The application runs inference using the bundled upstream fakeprint model. This plan describes how to evaluate song-level results, processing speed, and cost on a labeled collection of recordings.
+This plan describes how to evaluate song-level results, processing speed, and cost on a labeled collection of recordings. In the installed desktop app, [local training](training.md) compares the built-in upstream fakeprint model with a candidate using the same held-out songs, preprocessing, and decision policy.
 
 [Upstream's pinned README](https://github.com/lofcz/ai-music-detector/tree/6ba389e94a179ac90f3eb134b741ef37baa30434#performance) reports 99.88% accuracy on 17,866 held-out samples: 5,741 human and 12,125 AI-generated. The saved model configuration records the same metrics. Its stated coverage is Suno ≤ 5 and Udio ≤ 1.5. The model card lists FMA, SONICS, and proprietary recordings as training sources, so its complete data is not included here.
 
@@ -70,4 +70,4 @@ Paths are relative to the manifest unless absolute. Run:
 ai-song-detection evaluate labeled-songs.csv --start 0 --duration 300 --output evaluation.json
 ```
 
-The report retains each input's provenance, failures and uncertain decisions, the model and application metadata, and the current policy. It reports confusion counts with AI as positive, decision coverage, accuracy among decided cases, correct decisions divided by all inputs, and precision/recall/F1/false-positive/false-negative rates with denominators. Missing denominators yield null. Failures produce a nonzero exit code and remain in the output. Prepare labels and grouped held-out splits using the protocol above, and calculate confidence intervals when publishing results. Define a separate labeling protocol for mixed-production recordings before including them in a binary manifest.
+The installed wrapper evaluates the currently selected detector. The report retains each input's provenance, failures and uncertain decisions, the model and application metadata, and the current policy. It reports confusion counts with AI as positive, decision coverage, accuracy among decided cases, correct decisions divided by all inputs, and precision/recall/F1/false-positive/false-negative rates with denominators. Missing denominators yield null. Failures produce a nonzero exit code and remain in the output. Prepare labels and grouped held-out splits using the protocol above, and calculate confidence intervals when publishing results. Define a separate labeling protocol for mixed-production recordings before including them in a binary manifest.

@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="description" content="Train and compare a local AI music detector using your labeled songs.">
+    <meta name="color-scheme" content="light">
+    <title>Train a model · AI Song Detection</title>
+    <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
+    <link rel="stylesheet" href="/static/styles.css">
+    <script src="/static/training.js" defer></script>
+  </head>
+  <body>
+    <header class="site-header page-width">
+      <a class="brand" href="/" aria-label="AI Song Detection home">
+        <span class="brand-icon" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>
+        <span>AI Song Detection</span>
+      </a>
+      <nav class="site-nav" aria-label="Main">
+        <a href="/">Detect</a>
+        <a href="/training" aria-current="page">Train a model</a>
+      </nav>
+    </header>
+
+    <main class="page-width training-page">
+      <section class="intro" aria-labelledby="page-title">
+        <h1 id="page-title">Train a local model</h1>
+        <p class="intro-copy">Use your labeled songs to train a detector. Compare it with the built-in model on the same test songs before switching.</p>
+      </section>
+
+      <div class="connection-notice" id="training-connection" role="status">
+        <p id="training-connection-message">Connecting to the training workspace…</p>
+        <button class="retry-connection" id="training-retry" type="button" hidden>Retry connection</button>
+      </div>
+
+      <div id="training-workspace" hidden>
+        <div class="workspace training-workspace">
+          <section class="panel training-panel" aria-labelledby="dataset-title">
+            <h2 id="dataset-title">Prepare the dataset</h2>
+            <p>Put your labeled songs in the folders below. Keep alternate versions, edits, and exports of each song in the same split.</p>
+            <div class="dataset-layout">
+              <div><h3>Training songs</h3><ul><li><code>train/human/</code></li><li><code>train/ai/</code></li></ul></div>
+              <div><h3>Test songs</h3><ul><li><code>test/human/</code></li><li><code>test/ai/</code></li></ul></div>
+            </div>
+            <p>Optional AI subfolders let you compare known and new generators. For example, put test songs in <code>test/ai/known/Suno-v5/</code> or <code>test/ai/new/Generator-v1/</code>.</p>
+            <div class="dataset-location">
+              <span>Dataset folder</span>
+              <code id="dataset-path"></code>
+              <button class="small-button" id="open-dataset" type="button">Open dataset folder</button>
+            </div>
+          </section>
+          <section class="panel training-panel training-run" aria-labelledby="run-title">
+            <h2 id="run-title">Run training</h2>
+            <p>Training and evaluation run on this computer. A completed run saves a candidate model and its test report.</p>
+            <div class="active-model-card">
+              <span>Active detection model</span>
+              <strong id="training-active-model">Built-in model</strong>
+              <button class="small-button" id="restore-builtin" type="button" hidden>Restore built-in model</button>
+              <p class="training-warning" id="training-model-warning" hidden></p>
+            </div>
+            <button class="analyze-button" id="start-training" type="button" disabled>Start training</button>
+            <div class="training-progress" id="training-progress" hidden>
+              <p id="training-stage" role="status"></p>
+              <progress id="training-progress-bar" aria-label="Training progress"></progress>
+              <button class="small-button" id="cancel-training" type="button" hidden>Cancel training</button>
+              <p class="error-message" id="training-run-issue" hidden></p>
+            </div>
+            <p class="training-feedback" id="training-feedback" role="status" hidden></p>
+            <p class="error-message" id="training-error" role="alert" hidden></p>
+          </section>
+        </div>
+
+        <section class="panel training-panel training-report" id="training-report" aria-labelledby="report-title" hidden>
+          <div class="training-toolbar">
+            <div><h2 id="report-title" tabindex="-1">Test comparison</h2><p id="training-report-summary"></p></div>
+            <span class="run-tag" id="training-report-model"></span>
+          </div>
+          <p class="training-report-warning" id="training-report-warning" hidden></p>
+          <div class="training-table-scroll" tabindex="0" role="region" aria-label="Model comparison metrics">
+            <table class="training-table">
+              <thead><tr><th scope="col">Metric</th><th scope="col">Built-in</th><th scope="col">Trained</th><th scope="col">Change</th></tr></thead>
+              <tbody id="training-metrics"></tbody>
+            </table>
+          </div>
+          <p id="training-paired-outcomes" hidden></p>
+          <p>Change is trained minus built-in, in percentage points. These measurements apply to the songs in your test folders.</p>
+          <section id="training-generator-section" aria-labelledby="training-generator-title" hidden>
+            <h3 id="training-generator-title">AI detection by cohort and generator</h3>
+            <div class="training-table-scroll" tabindex="0" role="region" aria-label="AI detection by cohort and generator">
+              <table class="training-table">
+                <thead><tr><th scope="col">Cohort or generator version</th><th scope="col">Analyzed AI songs</th><th scope="col">Built-in</th><th scope="col">Trained</th><th scope="col">Change</th></tr></thead>
+                <tbody id="training-cohorts"></tbody>
+                <tbody id="training-generators"></tbody>
+              </table>
+            </div>
+          </section>
+          <details id="training-limitations-section" hidden>
+            <summary>Evaluation notes</summary>
+            <ul id="training-limitations"></ul>
+          </details>
+          <div class="training-report-actions">
+            <button class="analyze-button" id="activate-model" type="button">Use this model</button>
+            <div class="export-actions" aria-label="Download training artifacts">
+              <a class="small-button" id="comparison-json" download="comparison.json">JSON report</a>
+              <a class="small-button" id="comparison-csv" download="comparison.csv">CSV report</a>
+              <a class="small-button" id="candidate-onnx" download="model.onnx">ONNX model</a>
+              <a class="small-button" id="candidate-metadata" download="model.json">Model metadata</a>
+            </div>
+          </div>
+          <p class="training-feedback" id="training-selection-feedback" role="status" hidden></p>
+        </section>
+
+        <section class="panel training-panel training-history" aria-labelledby="training-history-title">
+          <h2 id="training-history-title">Training history</h2>
+          <p id="training-history-empty">Completed runs and their reports will appear here.</p>
+          <ol class="track-list" id="training-history-list"></ol>
+        </section>
+      </div>
+    </main>
+    <footer class="page-width site-footer"><span>AI Song Detection</span><a href="/">Back to detection</a></footer>
+  </body>
+</html>
