@@ -1,12 +1,14 @@
 # AI Song Detection
 
+Screen songs for AI generation, train your own detector locally from labeled audio, and compare it with the built-in model on the same test songs.
+
 [English](README.md) | [简体中文](README.zh-CN.md) | [日本語](README.ja.md) | [Español](README.es.md)
 
-English is the primary project language, and this README is the source document for translations.
+- **Detect AI-generated songs.** Screen individual songs or batches with the built-in ONNX model through the web interface, HTTP API, or command line.
+- **Train on your own songs.** In the macOS or Windows desktop app, put labeled human-created and AI-generated songs in separate training and test folders. Select **Start training** to fit and export a candidate ONNX model.
+- **Compare and switch models.** Compare AI detection rates and human false positives on the same held-out test set. Export per-song results as JSON or CSV, then choose whether to activate the candidate or restore the built-in model. [Local training guide](docs/training.md)
 
-Run AI music screening locally through a web interface, HTTP API, or command line. The application uses the MIT-licensed [lofcz/ai-music-detector](https://github.com/lofcz/ai-music-detector) fakeprint model and runs on a CPU without a GPU or paid inference API.
-
-The small ONNX model is included. Audio is processed on the machine running the application and is not sent to an external detection service.
+Detection and desktop training run on the host CPU and work offline after installation. The bundled detector uses an MIT-licensed fakeprint model. [lofcz/ai-music-detector](https://github.com/lofcz/ai-music-detector)
 
 ## Desktop installation
 
@@ -23,7 +25,7 @@ After installation, double-click the desktop **AI Song Detection** entry. The la
 
 Repeated clicks reopen the existing instance. If the preferred port is occupied by another application, the launcher chooses an available port. Closing the browser does not stop the detector; use the desktop **Stop AI Song Detection** entry or the `stop` command when finished.
 
-To adapt the detector with your own labeled songs, open **Train a model** in the installed desktop app. Train locally, compare both models on the same test set, and choose whether to enable the candidate. To update an older installation, run `update` from the installed command wrapper or run the installer from the latest source archive. See [Local training](docs/training.md).
+Open **Train a model** in the installed desktop app to get started. On an older installation, run `update` from the installed command wrapper or run the installer from the latest source archive. Stop and reopen the app to load the update.
 
 macOS or Windows may show an origin or security warning for unsigned downloaded scripts. The installer does not disable Gatekeeper, SmartScreen, or enterprise security policy. These script installers are not signed consumer application packages.
 

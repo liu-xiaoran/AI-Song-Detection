@@ -1,12 +1,14 @@
 # AI Song Detection
 
+Detecta indicios de generación por IA en canciones, entrena tu propio detector localmente con audio etiquetado y compáralo con el modelo integrado usando las mismas canciones de prueba.
+
 [English](README.md) | [简体中文](README.zh-CN.md) | [日本語](README.ja.md) | [Español](README.es.md)
 
-El inglés es el idioma principal del proyecto y el README en inglés es el documento de referencia; este archivo es su traducción al español, mientras que la interfaz y los comandos se mantienen en inglés.
+- **Detecta canciones generadas por IA.** Analiza canciones individuales o lotes con el modelo ONNX integrado desde la interfaz web, la API HTTP o la línea de comandos.
+- **Entrena con tus propias canciones.** En la aplicación de escritorio para macOS o Windows, coloca las canciones etiquetadas como humanas o generadas por IA en carpetas separadas de entrenamiento y prueba. Pulsa **Start training** para entrenar y exportar un modelo candidato en formato ONNX.
+- **Compara y cambia de modelo.** Compara las tasas de detección de IA y de falsos positivos en canciones humanas usando el mismo conjunto reservado para pruebas. Exporta los resultados por canción en JSON o CSV y elige si quieres activar el modelo candidato o restaurar el integrado. [Guía de entrenamiento local](docs/training.md)
 
-Analiza música localmente para detectar indicios de generación con IA mediante una interfaz web, una API HTTP o la línea de comandos. La aplicación utiliza el modelo fakeprint de [lofcz/ai-music-detector](https://github.com/lofcz/ai-music-detector), distribuido con licencia MIT, y se ejecuta en una CPU, sin GPU ni API de inferencia de pago.
-
-El pequeño modelo ONNX está incluido. El audio se procesa en el equipo que ejecuta la aplicación y no se envía a un servicio externo de detección.
+La detección y el entrenamiento de escritorio se ejecutan en la CPU del equipo y funcionan sin conexión tras la instalación. El detector integrado usa un modelo fakeprint con licencia MIT. [lofcz/ai-music-detector](https://github.com/lofcz/ai-music-detector)
 
 ## Instalación de escritorio
 
@@ -23,7 +25,7 @@ Después de instalar, haz doble clic en el acceso **AI Song Detection** del escr
 
 Los clics repetidos vuelven a abrir la instancia existente. Si otra aplicación ocupa el puerto preferido, el lanzador elige uno disponible. Cerrar el navegador no detiene el detector; cuando termines, usa el acceso **Stop AI Song Detection** del escritorio o el comando `stop`.
 
-Para adaptar el detector con tus propias canciones etiquetadas, abre **Train a model** en la aplicación de escritorio instalada. Entrena localmente, compara ambos modelos en el mismo conjunto de prueba y decide si quieres activar el modelo candidato. Para actualizar una instalación anterior, ejecuta `update` con el comando instalado o ejecuta el instalador del archivo de código fuente más reciente. Consulta [Entrenamiento local](docs/training.md).
+Para comenzar, abre **Train a model** en la aplicación de escritorio instalada. Si tienes una versión anterior, ejecuta `update` con el comando instalado o ejecuta el instalador del archivo de código fuente más reciente. Detén la aplicación y vuelve a abrirla para cargar la actualización.
 
 macOS o Windows pueden mostrar una advertencia de origen o seguridad para los scripts descargados que no estén firmados. El instalador no desactiva Gatekeeper, SmartScreen ni las políticas de seguridad de la empresa. Estos instaladores mediante scripts no son paquetes de aplicación firmados para usuarios finales.
 

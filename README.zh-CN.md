@@ -1,12 +1,14 @@
 # AI Song Detection
 
+筛查歌曲中的 AI 生成迹象，用自己标注的歌曲在本机训练检测模型，再用同一批测试歌曲对比自训练模型和内置模型。
+
 [English](README.md) | [简体中文](README.zh-CN.md) | [日本語](README.ja.md) | [Español](README.es.md)
 
-英语是本项目的主语言，英文 README 是翻译的源文档。本文件为简体中文译本，应用界面和命令保持英文。
+- **检测 AI 歌曲。** 通过网页、HTTP API 或命令行，使用内置 ONNX 模型检测单首或批量歌曲。
+- **用自己的歌曲训练。** 在 macOS 或 Windows 桌面版中，将标注好的真人创作和 AI 生成歌曲放入各自的训练集和测试集目录。点击 **Start training**，即可训练并导出候选 ONNX 模型。
+- **对比和切换模型。** 在同一留出测试集上对比 AI 检出率和真人歌曲误报率。逐首结果可导出为 JSON 或 CSV，并可手动启用候选模型或切回内置模型。[本地训练指南](docs/training.md)
 
-通过网页界面、HTTP API 或命令行，在本地检测歌曲是否由 AI 生成。应用采用 MIT 协议的 [lofcz/ai-music-detector](https://github.com/lofcz/ai-music-detector) fakeprint 模型，使用 CPU 运行，无需 GPU 或付费推理 API。
-
-项目已包含小型 ONNX 模型。音频在运行应用的电脑上处理，不会发送到外部检测服务。
+检测和桌面训练均在运行应用的电脑上使用 CPU 完成，安装后可离线使用。内置检测器使用 MIT 许可的 fakeprint 模型。[lofcz/ai-music-detector](https://github.com/lofcz/ai-music-detector)
 
 ## 桌面安装
 
@@ -23,7 +25,7 @@
 
 重复点击启动入口会重新打开已有实例。如果首选端口被其他应用占用，启动器会选择可用端口。关闭浏览器不会停止检测服务；使用完毕后，可通过桌面的 **Stop AI Song Detection** 入口或 `stop` 命令停止服务。
 
-要用自己的标注歌曲调整检测模型，请打开桌面版的 **Train a model** 页面。训练在本机完成，可在同一测试集上比较两套模型，并选择是否启用候选模型。已安装旧版时，可通过已安装的命令入口运行 `update`，或运行最新项目压缩包中的安装程序。参见[本地训练](docs/training.md)。
+在已安装的桌面版中打开 **Train a model** 开始训练。旧版安装可通过已安装的命令入口运行 `update`，或运行最新项目压缩包中的安装程序。更新后停止并重新打开应用，使新版本生效。
 
 macOS 或 Windows 可能会对下载的未签名脚本显示来源或安全提示。安装程序不会关闭 Gatekeeper、SmartScreen 或企业安全策略。这些脚本安装程序不是已签名的消费级应用安装包。
 
