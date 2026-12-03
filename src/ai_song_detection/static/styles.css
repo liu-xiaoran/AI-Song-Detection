@@ -171,11 +171,15 @@ h1 { margin: 0; font-size: clamp(48px, 5.4vw, 68px); font-weight: 500; letter-sp
 .dataset-layout { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin: 18px 0 14px; }
 .dataset-layout > div, .active-model-card { background: #f2f5ed; border: 1px solid var(--line); border-radius: 8px; padding: 13px; min-width: 0; }
 .dataset-layout ul { list-style: none; margin: 0; padding: 0; }
+.dataset-layout li { display: flex; align-items: baseline; justify-content: space-between; gap: 2px 8px; flex-wrap: wrap; }
 .dataset-layout code, .training-panel p code { color: #39583a; font-size: 12px; overflow-wrap: anywhere; }
 .dataset-layout li + li { margin-top: 3px; }
+.dataset-count { color: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; }
+.training-panel .dataset-counts-status { color: #795b29; font-size: 12px; }
 .dataset-location { display: grid; align-items: start; justify-items: start; border-top: 1px solid var(--line); padding-top: 13px; gap: 6px; }
 .dataset-location span, .active-model-card span { color: var(--muted); font-size: 11px; }
 .dataset-location code { font-size: 12px; min-width: 0; overflow-wrap: anywhere; user-select: all; }
+.dataset-actions { display: flex; flex-wrap: wrap; gap: 6px; }
 .dataset-location .small-button { margin-top: 4px; }
 .training-run { display: flex; flex-direction: column; align-items: stretch; }
 .active-model-card { display: grid; gap: 6px; justify-items: start; margin: 5px 0 16px; }
@@ -185,6 +189,11 @@ h1 { margin: 0; font-size: clamp(48px, 5.4vw, 68px); font-weight: 500; letter-sp
 .training-panel .training-progress p, .training-panel .training-feedback { margin: 0; font-size: 12px; overflow-wrap: anywhere; }
 .training-panel .training-feedback { margin-top: 12px; }
 .training-progress progress { width: 100%; min-height: 12px; accent-color: #527b32; }
+.training-file-issues { min-width: 0; max-width: 100%; font-size: 12px; overflow-wrap: anywhere; }
+.training-file-issues ul { margin: 5px 0 0; padding-inline-start: 18px; }
+.training-file-issues li + li { margin-top: 6px; }
+.training-file-issues li span { display: block; color: var(--muted); }
+.training-file-issues summary { cursor: pointer; }
 .training-report, .training-history { margin-top: 20px; }
 .training-toolbar { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
 .training-panel .training-report-warning { color: #795b29; background: #fff9ed; padding: 10px 12px; border-radius: 6px; }
@@ -200,7 +209,15 @@ h1 { margin: 0; font-size: clamp(48px, 5.4vw, 68px); font-weight: 500; letter-sp
 .training-table td small { color: var(--muted); font-size: 10px; display: block; }
 .training-report details { color: var(--muted); font-size: 12px; margin: 12px 0 3px; }
 .training-report details summary { cursor: pointer; color: #39583a; }
-.training-report-actions { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; border-top: 1px solid var(--line); padding-top: 14px; margin-top: 14px; }
+.training-songs, .training-activation { border-top: 1px solid var(--line); padding-top: 16px; margin-top: 18px; }
+.training-song-filter { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin: 8px 0; font-size: 12px; }
+.training-song-filter select { min-width: 0; max-width: 100%; color: var(--ink); background: var(--white); border: 1px solid #cdd8c6; border-radius: 5px; padding: 6px 8px; font: inherit; }
+.training-song-table th, .training-song-table td { text-align: left; white-space: normal; overflow-wrap: anywhere; min-width: 100px; }
+.training-activation-metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(132px, 1fr)); gap: 8px; margin: 0 0 14px; font-variant-numeric: tabular-nums; }
+.training-activation-metrics > div { padding: 10px 12px; border: 1px solid var(--line); border-radius: 6px; background: #f2f5ed; }
+.training-activation-metrics dt { color: var(--muted); font-size: 11px; }
+.training-activation-metrics dd { margin: 4px 0 0; font-size: 14px; font-weight: 550; }
+.training-report-actions { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; margin-top: 14px; }
 .training-report-actions .analyze-button { width: auto; padding: 8px 13px; font-size: 13px; }
 .training-report-actions .export-actions { padding: 0; margin: 0; border: 0; }
 .training-history .track-info { row-gap: 4px; }

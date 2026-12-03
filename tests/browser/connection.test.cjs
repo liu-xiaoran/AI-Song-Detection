@@ -371,6 +371,7 @@ test("one-click training compares models, shows artifacts, and switches models e
   const app = trainingHarness(async (url, { method = "GET" }) => {
     requests.push([method, url]);
     if (url === trainingPath) return response({ dataset_path: datasetPath, active_model_id: active, jobs: status ? [status] : [] });
+    if (url.endsWith("/dataset")) return response({ counts: { train: { human: 1, ai: 1 }, test: { human: 1, ai: 1 } } });
     if (url.endsWith("/open-dataset")) return response({ opened: true });
     if (url.endsWith("/jobs")) {
       status = job("queued", "scanning");
@@ -454,4 +455,124 @@ test("reopened training resumes progress and waits for cancellation to finish", 
   assert.equal(app.get("start-training").disabled, false);
   assert.equal(app.get("cancel-training").hidden, true);
   assert.equal(app.get("training-stage").textContent, "Training cancelled");
+});
+
+test("dataset counts appear before training and can be refreshed or unavailable", async () => {
+  let counts = { train: { human: 4, ai: 1 }, test: { human: 0, ai: 2 } };
+  let countRequests = 0;
+  const app = trainingHarness(async (url) => {
+    if (url === trainingPath) return response({ dataset_path: datasetPath, active_model_id: "builtin", jobs: [] });
+    assert.equal(url, trainingPath + "/dataset");
+    countRequests++;
+    return counts ? response({ counts }) : response({}, false, 503);
+  });
+  await tick();
+  assert.equal(countRequests, 1);
+  assert.equal(app.get("count-train-human").textContent, "4 files");
+  assert.equal(app.get("count-train-ai").textContent, "1 file");
+  assert.equal(app.get("count-test-human").textContent, "0 files");
+  assert.equal(app.get("count-test-ai").textContent, "2 files");
+  counts = null;
+  await app.get("refresh-dataset").click();
+  assert.equal(app.get("count-test-human").textContent, "—");
+  assert.match(app.get("dataset-counts-status").textContent, /unavailable/i);
+  assert.equal(app.get("start-training").disabled, false);
+  counts = { train: { human: 4, ai: 1 }, test: { human: 3, ai: 2 } };
+  await app.get("refresh-dataset").click();
+  assert.equal(app.get("count-test-human").textContent, "3 files");
+  assert.equal(app.get("dataset-counts-status").hidden, true);
+  assert.equal(countRequests, 3);
+});
+
+test("failed training identifies unreadable files in the run and history using text", async () => {
+  let status = job("running", "extracting_train", 1, 2);
+  const app = trainingHarness(async (url) => {
+    if (url === trainingPath) return response({ dataset_path: datasetPath, active_model_id: "builtin", jobs: [status] });
+    if (url.endsWith("/dataset")) return response({ counts: { train: { human: 1, ai: 1 }, test: { human: 1, ai: 1 } } });
+    assert.equal(url, `${trainingPath}/jobs/${candidateId}`);
+    return response(status);
+  });
+  await tick();
+  assert.equal(app.get("training-file-issues").hidden, true);
+  const rejected = "train/ai/<short>.wav";
+  const message = "At least 10 seconds of audio is required.";
+  status = { ...status, status: "failed", error: {
+    code: "insufficient_data",
+    message: "The train split needs at least one usable human and one usable AI track.",
+    issues: [{ path: rejected, code: "audio_too_short", message }],
+  } };
+  await app.poll();
+  assert.equal(app.get("training-file-issues").hidden, false);
+  assert.deepEqual(app.get("training-file-issue-list").children[0].children.map((item) => item.textContent), [rejected, message]);
+  const details = app.get("training-history-list").children[0].children[0].children.at(-1);
+  assert.equal(details.tagName, "details");
+  assert.deepEqual(details.children[1].children[0].children.map((item) => item.textContent), [rejected, message]);
+  assert.equal(app.get("start-training").disabled, false);
+});
+
+test("activation summarizes tradeoffs and paginates songs where the trained model lost a correct result", async () => {
+  const fpr = "false_positive_rate_of_comparable_human";
+  const baseline = {
+    total: 29, completed: 28, metrics: { [fpr]: 0.125 },
+    uncertain: { human: 1, ai: 0 }, failed: { human: 0, ai: 1 },
+  };
+  const candidate = {
+    total: 29, completed: 28, metrics: { [fpr]: 0.25 },
+    uncertain: { human: 1, ai: 2 }, failed: { human: 0, ai: 1 },
+  };
+  const correctAI = { assessment: "likely_ai_generated" };
+  const likelyHuman = { assessment: "likely_human_created" };
+  const uncertain = { assessment: "uncertain" };
+  const analysisFailure = { assessment: null, error: "Audio could not be decoded." };
+  const records = [
+    { path: "test/human/<retake>.wav", label: "human", baseline: likelyHuman, candidate: correctAI },
+    { path: "test/ai/new/generator/uncertain.wav", label: "ai", baseline: correctAI, candidate: uncertain },
+    ...Array.from({ length: 23 }, (_, index) => ({
+      path: `test/ai/new/generator/regressed-${index}.wav`, label: "ai", baseline: correctAI, candidate: likelyHuman,
+    })),
+    { path: "test/ai/broken.wav", label: "ai", baseline: analysisFailure, candidate: analysisFailure },
+    { path: "test/ai/unchanged.wav", label: "ai", baseline: correctAI, candidate: correctAI },
+    { path: "test/ai/built-in-uncertain.wav", label: "ai", baseline: uncertain, candidate: likelyHuman },
+    { path: "test/ai/duplicate.wav", label: "ai", baseline: correctAI, candidate: uncertain, excluded: true },
+  ];
+  const coverageWarning = "The test split has no usable songs labeled as a known generator cohort.";
+  const app = trainingHarness(async (url) => {
+    if (url === trainingPath) return response({
+      dataset_path: datasetPath, active_model_id: "builtin", jobs: [job("completed", "exporting")],
+    });
+    if (url.endsWith("/dataset")) return response({ counts: { train: { human: 1, ai: 1 }, test: { human: 1, ai: 1 } } });
+    assert.match(url, /\/comparison\.json$/);
+    return response({ baseline, candidate, warnings: [coverageWarning], by_cohort: {}, records });
+  });
+  await tick();
+  assert.equal(app.get("training-activation-fpr").textContent, "12.5% → 25%");
+  assert.equal(app.get("training-activation-uncertain").textContent, "1 → 3");
+  assert.equal(app.get("training-activation-failed").textContent, "1 → 1");
+  assert.equal(app.get("training-activation-known").textContent, coverageWarning);
+  assert.equal(app.get("activate-model").disabled, false, "missing known coverage is advisory");
+  const table = app.get("training-song-rows");
+  assert.equal(table.children.length, 20);
+  assert.deepEqual(table.children[0].children.map((cell) => cell.textContent), [
+    "<retake>.wav", "Human-created", "Likely human-created", "Likely AI-generated",
+  ]);
+  assert.equal(table.children[0].children[0].children[0].textContent, "test/human");
+  assert.equal(table.children[1].children[3].textContent, "Uncertain");
+  assert.equal(app.get("training-song-status").textContent, "Showing 1–20 of 25 records.");
+  app.get("training-song-next").click();
+  assert.equal(table.children.length, 5);
+  assert.equal(app.get("training-song-next").disabled, true);
+  assert.equal(app.get("training-song-status").textContent, "Showing 21–25 of 25 records.");
+  app.get("training-song-prev").click();
+  assert.equal(table.children.length, 20);
+  const filter = app.get("training-song-filter");
+  filter.value = "failed";
+  filter.listeners.get("change")();
+  assert.equal(table.children.length, 1);
+  assert.equal(table.children[0].children[0].textContent, "broken.wav");
+  assert.equal(table.children[0].children[3].textContent, "Failed");
+  assert.equal(table.children[0].children[3].children[0].textContent, analysisFailure.error);
+  assert.equal(app.get("training-song-pages").hidden, true);
+  filter.value = "all";
+  filter.listeners.get("change")();
+  assert.equal(app.get("training-song-status").textContent, "Showing 1–20 of 29 records.");
 });

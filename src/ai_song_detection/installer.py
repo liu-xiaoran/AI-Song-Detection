@@ -724,6 +724,7 @@ def install(source: Path, uv: Path, root: Path, desktop: Path, *, launch: bool =
             "UV_NO_MODIFY_PATH": "1",
             "UV_PYTHON_INSTALL_BIN": "0",
             "PATH": str(tools) + os.pathsep + os.environ.get("PATH", ""),
+            "AI_SONG_DETECTION_INSTALL_DIR": str(root),
             "AI_SONG_DETECTION_STATE_DIR": str(root / "state"),
         }
         check = (
@@ -769,14 +770,25 @@ def install(source: Path, uv: Path, root: Path, desktop: Path, *, launch: bool =
             previous.get("release") != str(release)
             or previous.get("ffmpeg_directory") != str(tools)
         ):
-            old_python = Path(previous["python"])
-            if old_python.is_file():
-                print("Stopping the previous application version before switching...", flush=True)
-                run(
-                    [str(old_python), "-c", "from ai_song_detection.launcher import stop; stop()"],
-                    env=environment,
-                    timeout=100,
-                )
+            print(
+                "Checking whether the running detector can be stopped for the update...", flush=True
+            )
+            stop_check = (
+                "import sys\n"
+                "sys.path.insert(0, sys.argv[1])\n"
+                "from ai_song_detection.launcher import LauncherError, stop_for_update\n"
+                "try:\n"
+                "    stop_for_update()\n"
+                "except LauncherError as error:\n"
+                "    raise SystemExit(str(error)) from None\n"
+            )
+            # Run the safeguard from this installer even if either release is older.
+            run(
+                [str(python), "-I", "-c", stop_check, str(Path(__file__).resolve().parents[1])],
+                env=environment,
+                timeout=100,
+                capture=True,
+            )
         # Desktop failures must not publish a broken 'current' version.
         backup = {}
         entries = [

@@ -138,6 +138,32 @@ def test_install_is_self_contained_and_same_version_does_not_resync(fake_install
     assert sum("sync" in command for command in commands) == 1
 
 
+@pytest.mark.parametrize("inherit_override", [False, True])
+def test_first_launch_uses_resolved_desktop_installation(
+    fake_install, monkeypatch, inherit_override
+):
+    source, uv, root, desktop, _ = fake_install
+    install_variable = "AI_SONG_DETECTION_INSTALL_DIR"
+    if inherit_override:
+        monkeypatch.setenv(install_variable, str(root.parent / "Different Installation"))
+    else:
+        monkeypatch.delenv(install_variable, raising=False)
+    launches = []
+    real_run = installer.run
+
+    def capture_launch(command, **kwargs):
+        if command[-3:] == ["-m", "ai_song_detection", "launch"]:
+            environment = kwargs["env"]
+            launches.append(
+                (environment[install_variable], environment["AI_SONG_DETECTION_STATE_DIR"])
+            )
+        return real_run(command, **kwargs)
+
+    monkeypatch.setattr(installer, "run", capture_launch)
+    installer.install(source, uv, root, desktop)
+    assert launches == [(str(root.resolve()), str(root.resolve() / "state"))]
+
+
 def test_failed_upgrade_retains_previous_current_version(fake_install, monkeypatch):
     source, uv, root, desktop, _ = fake_install
     previous = installer.install(source, uv, root, desktop, launch=False)
@@ -172,11 +198,41 @@ def test_corrupt_model_reinstall_uses_clean_release_and_preserves_old_files(fake
     assert (
         Path(repaired["release"]) / "src/ai_song_detection/assets/ai_music_detector.onnx"
     ).read_bytes() == b"original model"
-    assert any("launcher import stop" in " ".join(command) for command in commands)
+    guarded_stop = next(command for command in commands if "stop_for_update" in " ".join(command))
+    assert guarded_stop[0] == repaired["python"]
     assert json.loads((root / "current.json").read_text()) == repaired
     # A later ordinary reinstall reuses the repaired release instead of rebuilding again.
     installer.install(source, uv, root, desktop, launch=False)
     assert sum("sync" in command for command in commands) == 2
+
+
+def test_update_during_training_keeps_current_release_and_can_be_retried(fake_install, monkeypatch):
+    source, uv, root, desktop, _ = fake_install
+    previous = installer.install(source, uv, root, desktop, launch=False)
+    wrapper = root / "bin/ai-song-detection"
+    wrapper_content = wrapper.read_bytes()
+    (source / "src/app.py").write_text("upgrade")
+    real_run = installer.run
+
+    def busy(command, **kwargs):
+        if "stop_for_update()" in " ".join(command):
+            assert command[0] != previous["python"]
+            assert kwargs["capture"] is True
+            raise installer.InstallError(
+                "Training is in progress. Wait for it to finish or cancel it on the Training page."
+            )
+        return real_run(command, **kwargs)
+
+    monkeypatch.setattr(installer, "run", busy)
+    with pytest.raises(installer.InstallError, match="Wait for it to finish or cancel it"):
+        installer.install(source, uv, root, desktop, launch=False)
+    assert json.loads((root / "current.json").read_text()) == previous
+    assert wrapper.read_bytes() == wrapper_content
+
+    monkeypatch.setattr(installer, "run", real_run)
+    updated = installer.install(source, uv, root, desktop, launch=False)
+    assert updated["release"] != previous["release"]
+    assert json.loads((root / "current.json").read_text()) == updated
 
 
 def test_interrupted_candidate_retries_without_losing_current_version(fake_install, monkeypatch):

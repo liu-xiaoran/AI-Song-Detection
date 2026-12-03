@@ -11,7 +11,7 @@ import numpy as np
 
 from .detector import FEATURE_COUNT, FEATURE_VERSION, Detector
 from .launcher import state_directory
-from .training_worker import completed_artifact
+from .training_store import completed_artifact
 
 FALLBACK_MESSAGE = "The selected custom model is unavailable. Using the built-in model."
 

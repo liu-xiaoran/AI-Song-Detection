@@ -33,6 +33,7 @@ class Handler(BaseHTTPRequestHandler):
                 "instance_id": os.environ["AI_SONG_DETECTION_INSTANCE_ID"],
                 "version": os.environ["LAUNCHER_TEST_VERSION"], "pid": os.getpid(),
                 "model_loaded": ready, "ffmpeg_available": True}
+        data.update(json.loads(os.environ.get("LAUNCHER_TEST_MODEL_HEALTH", "{}")))
         body = json.dumps(data).encode()
         self.send_response(200 if ready else 503)
         self.send_header("Content-Length", str(len(body)))
@@ -86,6 +87,67 @@ def test_start_reuse_status_stop_and_secret_privacy(managed_service):
     assert launcher.stop(timeout=5) == {"status": "stopped", "was_running": True}
     assert launcher.status()["status"] == "stopped"
     assert launcher.stop()["was_running"] is False
+
+
+def test_stop_for_update_accepts_legacy_detection_only_service(managed_service):
+    _, port = managed_service
+    launcher.launch(port=port, open_browser=False, timeout=5)
+    assert launcher.stop_for_update(timeout=5) == {"status": "stopped", "was_running": True}
+
+
+def test_status_includes_active_model_and_fallback_from_verified_health(
+    managed_service, monkeypatch
+):
+    _, port = managed_service
+    expected = {"model": {"sha256": "built-in"}, "model_warning": "Using the built-in model."}
+    monkeypatch.setenv("LAUNCHER_TEST_MODEL_HEALTH", json.dumps(expected))
+    launcher.launch(port=port, open_browser=False, timeout=5)
+    status = launcher.status()
+    assert status["ready"] is True
+    assert {key: status[key] for key in expected} == expected
+
+
+@pytest.mark.parametrize(
+    "training_response,message",
+    [
+        ((200, {"jobs": [{"status": "running"}]}), "Training is in progress"),
+        ((200, {"jobs": [{"status": "completed"}]}), "Confirm the Training page is idle"),
+        (None, "Could not verify training status"),
+    ],
+)
+def test_stop_for_update_only_reads_legacy_training_service(
+    tmp_path, monkeypatch, training_response, message
+):
+    monkeypatch.setenv(launcher.STATE_ENV, str(tmp_path))
+    state = {
+        "pid": 123,
+        "port": 8017,
+        "version": __version__,
+        "instance_id": "test-instance",
+        "control_token": "private-token",
+    }
+    launcher._write_state(tmp_path, state)
+    calls = []
+
+    def request(url, *, token=None):
+        assert token is None
+        calls.append(url)
+        if url.endswith("/health"):
+            return 200, {
+                "app_id": launcher.APP_ID,
+                "pid": state["pid"],
+                "instance_id": state["instance_id"],
+                "version": state["version"],
+                "training_available": True,
+            }
+        assert url.endswith("/api/v1/training")
+        return training_response
+
+    monkeypatch.setattr(launcher, "_request", request)
+    with pytest.raises(launcher.LauncherError, match=message):
+        launcher.stop_for_update()
+    assert len(calls) == 2
+    assert (tmp_path / "instance.json").is_file()
 
 
 def test_open_browser_only_after_ready_and_on_reuse(managed_service, monkeypatch):

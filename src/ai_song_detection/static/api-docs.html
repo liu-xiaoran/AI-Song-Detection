@@ -58,22 +58,24 @@
           <tr><td><code>analyzed_duration_seconds</code></td><td>Duration actually analyzed, up to 300 seconds.</td></tr>
           <tr><td><code>truncated</code></td><td>Whether audio beyond the analysis limit was omitted.</td></tr>
           <tr><td><code>processing_time_ms</code></td><td>Detector processing time in milliseconds; excludes HTTP upload and queueing.</td></tr>
-          <tr><td><code>model</code></td><td>Model name, version, SHA-256, and pinned upstream commit.</td></tr>
+          <tr><td><code>model</code></td><td>Metadata for the model that produced this result. Includes <code>name</code>, <code>version</code>, <code>sha256</code>, and <code>upstream_commit</code>. A self-trained model also includes <code>source: "custom"</code> and <code>model_id</code>. Its <code>upstream_commit</code> identifies the built-in base model.</td></tr>
           <tr><td><code>warnings</code></td><td>Array of caveats relevant to interpreting the result.</td></tr>
         </tbody></table></div>
-        <p class="docs-caption">The model targets known Suno ≤ 5 and Udio ≤ 1.5 artifacts. Results do not prove authorship or production history, and mixed production or unfamiliar generators are not validated.</p>
+        <p class="docs-caption">The built-in model targets known Suno ≤ 5 and Udio ≤ 1.5 artifacts. For a self-trained model, use its held-out comparison report to interpret measured coverage. Authorship and production history require separate evidence.</p>
+        <p>The managed desktop service uses the selected model. Foreground <code>serve</code> uses the built-in model. The service pins the model when it accepts a detection request or queued job. Switches apply to newly accepted work.</p>
       </section>
 
       <section class="endpoint" aria-labelledby="jobs-title">
         <div class="endpoint-heading"><span class="method post">POST</span><h2 id="jobs-title">/api/v1/jobs</h2></div>
         <p>Queue one multipart file with the same window query options. Returns HTTP 202 with <code>id, status, stage, created_at, updated_at, result, error</code>. One job runs at a time; up to eight others can wait or upload. At capacity the server returns 429.</p>
-        <p>Poll <code>GET /api/v1/jobs/{id}</code>. Cancel with <code>POST /api/v1/jobs/{id}/cancel</code>. Status is queued, running, cancelling, completed, failed or cancelled. Cancelling waits for the worker to end; only cancelled is terminal. Stages name hashing, decoding, preprocessing and inference rather than a guessed percentage.</p>
-        <p>Completed results follow the contract above. Errors use <code>{code, message}</code>. Reports live in memory for one hour and at most 100 terminal jobs; restart clears them. Unknown or expired IDs return 404. Temporary audio is removed when work ends.</p>
+        <p>Poll <code>GET /api/v1/jobs/{id}</code>. Request cancellation with <code>POST /api/v1/jobs/{id}/cancel</code>. <code>queued</code>, <code>running</code>, and <code>cancelling</code> are in progress. <code>completed</code>, <code>failed</code>, and <code>cancelled</code> are terminal. Keep polling while the job is <code>cancelling</code>. Only <code>cancelled</code> confirms cancellation.</p>
+        <p>Stages identify the current operation, such as decoding or inference. Completed results follow the contract above. Errors use <code>{code, message}</code>. Reports live in memory for one hour, up to 100 terminal jobs. Restart clears them. Unknown or expired IDs return 404. Temporary audio is removed when work ends.</p>
       </section>
 
       <section class="endpoint" aria-labelledby="health-title">
         <div class="endpoint-heading"><span class="method get">GET</span><h2 id="health-title">/health</h2></div>
-        <p>Check readiness. HTTP 200 indicates the model and audio tools are available. HTTP 503 indicates degraded readiness. The JSON includes <code>status</code>, <code>version</code>, <code>model_loaded</code>, and <code>ffmpeg_available</code>.</p>
+        <p>Check readiness. HTTP 200 indicates the detector and both audio tools are available. HTTP 503 returns <code>status: "degraded"</code>. The response includes <code>status</code>, <code>version</code>, <code>model_loaded</code>, and <code>ffmpeg_available</code>.</p>
+        <p><code>model</code> identifies the active model. <code>model_warning</code> explains a fallback to the built-in model and is <code>null</code> when there is no warning. <code>training_available</code> indicates whether the managed desktop training interface is enabled. <code>instance_id</code> changes on service restart.</p>
         <button class="docs-button secondary" id="docs-health-button" type="button">Check health</button>
         <p class="console-status" id="docs-health-status" role="status" aria-live="polite">No request sent.</p>
         <pre class="console-output health-output" tabindex="0" aria-label="Health response JSON"><code id="docs-health-output">The JSON response will appear here.</code></pre>

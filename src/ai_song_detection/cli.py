@@ -321,7 +321,7 @@ def main() -> None:
         detector = Detector()
         if os.environ.get("AI_SONG_DETECTION_INSTALL_DIR"):
             from .model_selection import ModelSelection
-            from .training_worker import training_workspace
+            from .training_store import training_workspace
 
             selection = ModelSelection(training_workspace(), detector)
             detector = selection.detector

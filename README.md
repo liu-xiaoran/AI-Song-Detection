@@ -10,9 +10,22 @@ Screen songs for AI generation, train your own detector locally from labeled aud
 
 Detection and desktop training run on the host CPU and work offline after installation. The bundled detector uses an MIT-licensed fakeprint model. [lofcz/ai-music-detector](https://github.com/lofcz/ai-music-detector)
 
-## Desktop installation
+## Try detection from source
 
-Download and extract this project, then run the installer for your computer:
+From the project directory, run the following with Python 3.11–3.13 and [uv](https://docs.astral.sh/uv/getting-started/installation/) available. The first sync needs an internet connection.
+
+```bash
+uv sync --frozen
+uv run --no-sync python -B scripts/demo_detection.py
+```
+
+The demo generates a 12-second synthetic WAV, runs the built-in detector through the CLI, and prints the assessment, score, and model checksum. The WAV and JSON report are created in a temporary directory and removed when it exits. The result checks that detection runs on synthetic audio.
+
+Source `launch`, foreground `serve`, and Docker provide detection only. Use the desktop installation below for local training.
+
+## Install the desktop app for detection and training
+
+[Download the source ZIP](https://github.com/liu-xiaoran/AI-Song-Detection/archive/refs/heads/main.zip), extract it, and run the installer for your computer.
 
 | Platform | First installation |
 | --- | --- |
@@ -25,7 +38,7 @@ After installation, double-click the desktop **AI Song Detection** entry. The la
 
 Repeated clicks reopen the existing instance. If the preferred port is occupied by another application, the launcher chooses an available port. Closing the browser does not stop the detector; use the desktop **Stop AI Song Detection** entry or the `stop` command when finished.
 
-Open **Train a model** in the installed desktop app to get started. On an older installation, run `update` from the installed command wrapper or run the installer from the latest source archive. Stop and reopen the app to load the update.
+Open **Train a model** in the installed desktop app to get started. For the first upgrade from an older build with training, use the current source installer. Before stopping the older app for the upgrade or using its `update` command, wait for training to finish or cancel it and wait for cancellation to complete. [Upgrade instructions](docs/operations.md#maintenance-and-offline-installation)
 
 macOS or Windows may show an origin or security warning for unsigned downloaded scripts. The installer does not disable Gatekeeper, SmartScreen, or enterprise security policy. These script installers are not signed consumer application packages.
 
@@ -96,17 +109,17 @@ The built-in model targets artifacts from **Suno ≤ 5 and Udio ≤ 1.5**. Autho
 
 ## Model reference and runtime cost
 
+Some neural audio decoders use transposed convolutions to upsample audio, which can leave repeating narrow peaks in the frequency spectrum. The detector averages the spectrum over time and subtracts the local spectral baseline in the 1–8 kHz band to produce a 3,585-value fingerprint called a *fakeprint*. Logistic regression scores this fingerprint. Local training keeps the feature extractor and updates the classifier’s weights and bias starting from the built-in model. [A Fourier Explanation of AI-music Artifacts](https://arxiv.org/abs/2506.19108)
+
 Upstream [reports 99.88% accuracy](https://github.com/lofcz/ai-music-detector/tree/6ba389e94a179ac90f3eb134b741ef37baa30434#performance) on its held-out set of 17,866 samples.
 
 Local CPU inference avoids per-request detection service fees. Latency and actual cost depend on hardware, song length, concurrency, and hosting. See the [Evaluation Plan](docs/evaluation.md) for dataset evaluation and performance measurement.
 
 ## Development
 
-Development requires Python 3.11–3.13, [uv](https://docs.astral.sh/uv/getting-started/installation/), and FFmpeg/ffprobe on PATH. The desktop installer prepares its own environment instead.
+Prepare the source environment with the sync command above. For development, put FFmpeg and ffprobe on PATH and use Node.js 24 for the browser logic tests.
 
 ```bash
-uv sync --frozen
-uv run ai-song-detection launch
 uv run pytest
 uv run ruff check .
 node --test tests/browser/connection.test.cjs

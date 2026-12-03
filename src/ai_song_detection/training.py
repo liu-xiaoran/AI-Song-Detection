@@ -8,7 +8,7 @@ import json
 import os
 import stat
 import tempfile
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -43,6 +43,8 @@ from .reporting import AUDIO_EXTENSIONS, safe_csv_cell
 REGULARIZATION = 0.01
 MAX_ITERATIONS = 500
 FIT_BATCH_SIZE = 256
+MAX_DATASET_ISSUES = 20
+SPLITS = ("train", "test")
 CLASSES = ("human", "ai")
 WEIGHT_NAME = "classifier.linear.weight"
 BIAS_NAME = "classifier.linear.bias"
@@ -52,9 +54,16 @@ Progress = Callable[[str, int, int], None]
 class TrainingError(ValueError):
     """An actionable failure for a local training run."""
 
-    def __init__(self, message: str, code: str = "training_error") -> None:
+    def __init__(
+        self,
+        message: str,
+        code: str = "training_error",
+        *,
+        issues: list[dict[str, str]] | None = None,
+    ) -> None:
         super().__init__(message)
         self.code = code
+        self.issues = issues or []
 
 
 @dataclass(frozen=True)
@@ -106,9 +115,13 @@ def _snapshot(info: os.stat_result) -> tuple[int, int, int, int, int]:
     return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns
 
 
-def _directory(path: Path, dataset: Path) -> None:
+def _directory(path: Path, dataset: Path, *, allow_missing: bool) -> bool:
     try:
         info = path.lstat()
+    except FileNotFoundError:
+        if allow_missing:
+            return False
+        info = None
     except OSError:
         info = None
     if info is None or _linked(info) or not stat.S_ISDIR(info.st_mode):
@@ -116,21 +129,28 @@ def _directory(path: Path, dataset: Path) -> None:
         raise TrainingError(
             f"Expected a regular dataset directory at {relative}.", "invalid_dataset"
         )
+    return True
 
 
-def _scan(dataset: Path, cancel_event: Event | None) -> list[DatasetFile]:
-    _directory(dataset, dataset)
-    files = []
+def _scan(
+    dataset: Path, cancel_event: Event | None, *, allow_missing: bool = False
+) -> Iterator[DatasetFile]:
+    if not _directory(dataset, dataset, allow_missing=allow_missing):
+        return
 
-    def walk_error(_error: OSError) -> None:
+    def walk_error(error: OSError) -> None:
+        if allow_missing and isinstance(error, FileNotFoundError):
+            return
         raise TrainingError("A dataset directory could not be read.", "invalid_dataset")
 
     try:
-        for split in ("train", "test"):
-            _directory(dataset / split, dataset)
+        for split in SPLITS:
+            if not _directory(dataset / split, dataset, allow_missing=allow_missing):
+                continue
             for label in CLASSES:
                 directory = dataset / split / label
-                _directory(directory, dataset)
+                if not _directory(directory, dataset, allow_missing=allow_missing):
+                    continue
                 for base, directories, names in os.walk(directory, onerror=walk_error):
                     check_cancelled(cancel_event)
                     folders = Path(base)
@@ -155,22 +175,27 @@ def _scan(dataset: Path, cancel_event: Event | None) -> list[DatasetFile]:
                         cohort = groups[0] if groups and groups[0] in {"new", "known"} else None
                         generator_folders = groups[1:] if cohort else groups
                         generator = generator_folders[0] if generator_folders else None
-                        files.append(
-                            DatasetFile(
-                                path,
-                                relative.as_posix(),
-                                split,
-                                label,
-                                generator,
-                                cohort,
-                                _snapshot(info),
-                            )
+                        yield DatasetFile(
+                            path,
+                            relative.as_posix(),
+                            split,
+                            label,
+                            generator,
+                            cohort,
+                            _snapshot(info),
                         )
     except OSError:
         raise TrainingError(
             "The dataset changed or could not be read.", "invalid_dataset"
         ) from None
-    return files
+
+
+def dataset_counts(dataset: Path) -> dict[str, dict[str, int]]:
+    """Count audio candidates in the class folders without opening any audio files."""
+    counts = {split: dict.fromkeys(CLASSES, 0) for split in SPLITS}
+    for file in _scan(dataset, None, allow_missing=True):
+        counts[file.split][file.label] += 1
+    return counts
 
 
 def _ensure_unchanged(file: DatasetFile) -> None:
@@ -252,11 +277,26 @@ def _extract(song: Song, cancel_event: Event | None) -> np.ndarray | None:
 
 
 def _require_usable_classes(songs: list[Song], split: str) -> None:
-    if {song.file.label for song in songs if song.error is None} != set(CLASSES):
-        raise TrainingError(
-            f"The {split} split needs at least one usable human and one usable AI track.",
-            "insufficient_data",
-        )
+    missing = set(CLASSES) - {song.file.label for song in songs if song.error is None}
+    if not missing:
+        return
+    issues = []
+    for song in songs:
+        if song.file.label in missing and song.error is not None:
+            issues.append(
+                {
+                    "path": song.file.relative_path,
+                    "code": song.code or "file_error",
+                    "message": song.error,
+                }
+            )
+            if len(issues) == MAX_DATASET_ISSUES:
+                break
+    raise TrainingError(
+        f"The {split} split needs at least one usable human and one usable AI track.",
+        "insufficient_data",
+        issues=issues,
+    )
 
 
 def _fit_dataset(
@@ -486,7 +526,7 @@ def _by_group(records: list[dict[str, Any]], key: str) -> dict[str, Any]:
 
 def _dataset_details(songs: list[Song]) -> dict[str, Any]:
     details: dict[str, Any] = {}
-    for split in ("train", "test"):
+    for split in SPLITS:
         details[split] = {}
         for label in CLASSES:
             rows = [song for song in songs if song.file.split == split and song.file.label == label]
@@ -569,7 +609,7 @@ def run_training(
             progress(stage, completed, total)
 
     update("scanning", 0, 0)
-    files = _scan(dataset, cancel_event)
+    files = list(_scan(dataset, cancel_event))
     songs = _identify(files, cancel_event, update)
     train = [song for song in songs if song.file.split == "train"]
     test = [song for song in songs if song.file.split == "test"]
@@ -641,7 +681,7 @@ def run_training(
             stage = Path(temporary) / "result"
             stage.mkdir()
             _write_artifacts(stage, content, model, report)
-            if _scan(dataset, cancel_event) != files:
+            if list(_scan(dataset, cancel_event)) != files:
                 raise TrainingError("The dataset changed during training.", "dataset_changed")
             check_cancelled(cancel_event)
             if os.path.lexists(output):

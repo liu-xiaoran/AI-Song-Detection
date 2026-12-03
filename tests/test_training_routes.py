@@ -1,4 +1,4 @@
-"""Desktop training lifecycle checks, using local subprocesses without fitting a model."""
+"""Desktop training route and worker lifecycle checks."""
 
 import asyncio
 import json
@@ -7,16 +7,14 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import httpx
+import numpy as np
 import pytest
+import soundfile as sf
 from fastapi import FastAPI
 
 from ai_song_detection.training_routes import router
-from ai_song_detection.training_worker import (
-    ARTIFACT_NAMES,
-    TrainingWorker,
-    completed_artifact,
-    training_workspace,
-)
+from ai_song_detection.training_store import ARTIFACT_NAMES, completed_artifact, training_workspace
+from ai_song_detection.training_worker import TrainingWorker, _job_failure
 
 BASE = "http://127.0.0.1:8765"
 API = "/api/v1/training"
@@ -49,18 +47,97 @@ def test_training_routes_require_local_authority_and_exact_post_origin(tmp_path)
         async with browser(app) as client:
             assert (await client.get(API)).status_code == 200
             assert (await client.get(API, headers={"Host": "wrong.test"})).status_code == 404
+            assert (
+                await client.get(API + "/dataset", headers={"Host": "wrong.test"})
+            ).status_code == 404
             assert (await client.post(API + "/jobs")).status_code == 403
             headers = {"Origin": BASE + "/"}
             assert (await client.post(API + "/jobs", headers=headers)).status_code == 403
             assert not app.state.training.dataset_path.exists()
         async with browser(app, "192.0.2.1") as client:
             assert (await client.get(API)).status_code == 404
+            assert (await client.get(API + "/dataset")).status_code == 404
             assert (await client.post(API + "/jobs", headers=ORIGIN)).status_code == 404
         app.state.training = None
         async with browser(app) as client:
             assert (await client.get(API)).status_code == 404
+            assert (await client.get(API + "/dataset")).status_code == 404
 
     asyncio.run(scenario())
+
+
+def test_training_dataset_counts_candidates_without_creating_or_decoding(tmp_path):
+    async def scenario():
+        app = desktop_app(tmp_path)
+        dataset = app.state.training.dataset_path
+        async with browser(app) as client:
+            response = await client.get(API + "/dataset")
+            assert response.status_code == 200
+            assert response.headers["cache-control"] == "no-store"
+            assert response.json()["counts"] == {
+                "train": {"human": 0, "ai": 0},
+                "test": {"human": 0, "ai": 0},
+            }
+            assert not dataset.exists()
+
+            train_human = dataset / "train" / "human"
+            test_ai = dataset / "test" / "ai" / "new" / "example-v2"
+            train_human.mkdir(parents=True)
+            test_ai.mkdir(parents=True)
+            (train_human / "track.WAV").write_bytes(b"not decoded")
+            (train_human / "another.mp3").write_bytes(b"not decoded")
+            (test_ai / "example.flac").write_bytes(b"not decoded")
+            (test_ai / "notes.txt").write_text("other data", encoding="utf-8")
+
+            counts = (await client.get(API + "/dataset")).json()["counts"]
+            assert counts == {"train": {"human": 2, "ai": 0}, "test": {"human": 0, "ai": 1}}
+            assert not (dataset / "train" / "ai").exists()
+            assert not (dataset / "test" / "human").exists()
+
+    asyncio.run(scenario())
+
+
+def test_failed_training_persists_short_audio_details_without_an_artifact(tmp_path):
+    async def scenario():
+        app = desktop_app(tmp_path)
+        worker = app.state.training
+        dataset = worker.prepare_dataset()
+        for index, (split, label, seconds) in enumerate(
+            [("train", "human", 8), ("train", "ai", 11), ("test", "human", 11), ("test", "ai", 11)]
+        ):
+            track = np.random.default_rng(index).normal(0, 0.04, seconds * 16000)
+            sf.write(dataset / split / label / "sample.wav", track, 16000)
+
+        async with browser(app) as client:
+            queued = await client.post(API + "/jobs", headers=ORIGIN)
+            assert queued.status_code == 202
+            identifier = queued.json()["id"]
+            await asyncio.wait_for(worker._task, timeout=15)
+            url = f"{API}/jobs/{identifier}"
+            failed = (await client.get(url)).json()
+            assert failed["status"] == "failed"
+            assert failed["error"]["code"] == "insufficient_data"
+            assert failed["error"]["issues"] == [
+                {
+                    "path": "train/human/sample.wav",
+                    "code": "audio_too_short",
+                    "message": "At least 10 seconds of audio is required.",
+                }
+            ]
+            assert (await client.get(url + "/artifacts/model.onnx")).status_code == 404
+        await worker.close()
+        assert TrainingWorker(worker.workspace).get(identifier) == failed
+
+    asyncio.run(scenario())
+
+
+def test_failed_job_wire_is_bounded_for_long_unicode_issue_text():
+    details = [{"path": "folder/" + "🎵" * 600, "code": "file_error", "message": "音" * 300}]
+    error = _job_failure("insufficient_data", "🎵" * 5000, details * 30)
+    wire = json.dumps({"type": "result", "status": "failed", "error": error}) + "\n"
+    assert len(wire.encode("ascii")) < 64 * 1024
+    assert 0 < len(error["issues"]) <= 20
+    assert error["issues"][0]["path"].startswith("folder/")
 
 
 def test_training_routes_start_publish_and_activate(tmp_path, monkeypatch):

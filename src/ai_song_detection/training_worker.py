@@ -7,31 +7,15 @@ import asyncio
 import json
 import logging
 import os
-import re
-import shutil
-import stat
 import subprocess
 import sys
-import tempfile
 import threading
-import uuid
 from contextlib import contextmanager
-from datetime import datetime, timezone
 from pathlib import Path
 
-from .installer import install_directory
+from . import training_store as store
 
-ARTIFACT_NAMES = {"model.onnx", "model.json", "comparison.json", "comparison.csv"}
-TRAINING_PHASES = {
-    "scanning",
-    "extracting_train",
-    "training",
-    "extracting_test",
-    "evaluating",
-    "exporting",
-}
-TERMINAL_STATUSES = {"completed", "failed", "cancelled", "interrupted"}
-ACTIVE_STATUSES = {"queued", "running", "cancelling"}
+MAX_ERROR_WIRE_SIZE = 60_000
 logger = logging.getLogger(__name__)
 
 
@@ -39,118 +23,30 @@ class TrainingBusyError(RuntimeError):
     """A desktop service may process one training run at a time."""
 
 
-def training_workspace() -> Path:
-    root = install_directory().expanduser().resolve()
-    if not root.name:
-        raise ValueError("The installation directory must have a name.")
-    return root.with_name(f"{root.name} Training")
-
-
-def _utc_now() -> str:
-    return datetime.now(timezone.utc).isoformat()
-
-
-def _run_directory(workspace: Path, identifier: str) -> Path:
-    if not re.fullmatch(r"[0-9a-f]{32}", identifier):
-        raise ValueError("Invalid training run ID.")
-    return workspace / "runs" / identifier
-
-
-def _regular_path(path: Path) -> bool:
-    for component in (path, *path.parents):
-        try:
-            details = component.lstat()
-        except (FileNotFoundError, NotADirectoryError):
-            continue
-        if stat.S_ISLNK(details.st_mode) or (
-            getattr(details, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
-        ):
-            return False
-    return True
-
-
-def _job_error(error) -> bool:
-    return error is None or (
-        isinstance(error, dict)
-        and set(error) == {"code", "message"}
-        and isinstance(error.get("code"), str)
-        and isinstance(error.get("message"), str)
-    )
-
-
-def _counts(completed, total) -> bool:
-    return type(completed) is int and type(total) is int and 0 <= completed <= total
-
-
-def _read_job(workspace: Path, identifier: str) -> dict:
-    path = _run_directory(workspace, identifier) / "job.json"
-    if not _regular_path(path) or not path.is_file():
-        raise FileNotFoundError("Training run not found.")
-    try:
-        stored = json.loads(path.read_text(encoding="utf-8"))
-        job = {
-            key: stored[key]
-            for key in (
-                "id",
-                "status",
-                "phase",
-                "completed",
-                "total",
-                "created_at",
-                "updated_at",
-                "error",
-            )
-        }
-        if not (
-            job["id"] == identifier
-            and job["status"] in ACTIVE_STATUSES | TERMINAL_STATUSES
-            and job["phase"] in TRAINING_PHASES
-            and _counts(job["completed"], job["total"])
-            and isinstance(job["created_at"], str)
-            and isinstance(job["updated_at"], str)
-            and _job_error(job["error"])
-        ):
-            raise ValueError("Invalid job metadata.")
-        return job
-    except (UnicodeError, ValueError, KeyError, TypeError) as exc:
-        raise FileNotFoundError("Training run metadata could not be read.") from exc
-
-
-def completed_artifact(workspace: Path, identifier: str, filename: str) -> Path:
-    if filename not in ARTIFACT_NAMES:
-        raise ValueError("Unknown training artifact.")
-    if _read_job(workspace, identifier).get("status") != "completed":
-        raise FileNotFoundError("The training run has no completed artifacts.")
-    path = _run_directory(workspace, identifier) / "artifacts" / filename
-    if not _regular_path(path) or not path.is_file():
-        raise FileNotFoundError("Training artifact not found.")
-    return path
-
-
-def _write_job(workspace: Path, job: dict) -> None:
-    directory = _run_directory(workspace, job["id"])
-    if not _regular_path(directory) or not directory.is_dir():
-        raise OSError("The training run directory is unavailable.")
-    path = directory / "job.json"
-    fd, temporary = tempfile.mkstemp(dir=directory, prefix=".job-")
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as target:
-            json.dump(job, target, allow_nan=False)
-        os.replace(temporary, path)
-    finally:
-        Path(temporary).unlink(missing_ok=True)
-
-
-def _make_directory(path: Path) -> None:
-    if not _regular_path(path):
-        raise ValueError(f"Training directories must be regular folders: {path.name}")
-    path.mkdir(parents=True, exist_ok=True, mode=0o700)
+def _job_failure(code: str, message: str, issues: list[dict[str, str]]) -> dict:
+    error = {"code": code, "message": message[:2047] + "…" if len(message) > 2048 else message}
+    # The worker sends one ASCII JSON line. Leave room for the result envelope in the pipe.
+    remaining = MAX_ERROR_WIRE_SIZE - len(json.dumps(error)) - 20
+    details = []
+    for issue in issues[: store.MAX_JOB_ISSUES]:
+        path = issue["path"]
+        if len(path) > 512:
+            path = path[:127] + "…" + path[-384:]
+        entry = {**issue, "path": path, "message": issue["message"][:240]}
+        size = len(json.dumps(entry)) + 2
+        if size > remaining:
+            break
+        details.append(entry)
+        remaining -= size
+    if details:
+        error["issues"] = details
+    return error
 
 
 @contextmanager
 def _training_lease(workspace: Path):
     path = workspace / ".worker.lock"
-    if not _regular_path(path) or (path.exists() and not path.is_file()):
+    if not store.is_unlinked_path(path) or (path.exists() and not path.is_file()):
         raise OSError("The training lock is not a regular file.")
     descriptor = os.open(path, os.O_CREAT | os.O_RDWR, 0o600)
     with os.fdopen(descriptor, "r+b", buffering=0) as lock:
@@ -173,43 +69,10 @@ def _training_lease(workspace: Path):
         yield
 
 
-def _disk_jobs(workspace: Path) -> list[dict]:
-    directory = workspace / "runs"
-    if not _regular_path(directory) or not directory.is_dir():
-        return []
-    jobs = []
-    for child in directory.iterdir():
-        try:
-            jobs.append(_read_job(workspace, child.name))
-        except (ValueError, FileNotFoundError):
-            continue
-    return jobs
-
-
-def _remove_unpublished_output(workspace: Path, job: dict) -> None:
-    """Call with the worker lease or after the child has stopped."""
-    directory = _run_directory(workspace, job["id"])
-    if not _regular_path(directory):
-        return
-    for path in directory.iterdir():
-        if path.name == "artifacts" or path.name.startswith(".training-"):
-            if _regular_path(path) and path.is_dir():
-                shutil.rmtree(path)
-
-
-def _cleanup_failed_runs(workspace: Path) -> None:
-    for job in _disk_jobs(workspace):
-        if job["status"] in TERMINAL_STATUSES - {"completed"}:
-            try:
-                _remove_unpublished_output(workspace, job)
-            except OSError:
-                logger.warning("Could not clean unpublished training output", exc_info=True)
-
-
 class TrainingWorker:
     def __init__(self, workspace: Path):
         self.workspace = workspace.absolute()
-        self.dataset_path = self.workspace / "datasets"
+        self.dataset_path = store.dataset_directory(self.workspace)
         self._active: dict | None = None
         self._task: asyncio.Task | None = None
         self._process: asyncio.subprocess.Process | None = None
@@ -218,13 +81,14 @@ class TrainingWorker:
         self._recover_runs()
 
     def prepare_dataset(self) -> Path:
-        _make_directory(self.workspace)
-        _make_directory(self.dataset_path)
-        for split in ("train", "test"):
-            _make_directory(self.dataset_path / split)
-            for label in ("human", "ai"):
-                _make_directory(self.dataset_path / split / label)
-        return self.dataset_path
+        return store.prepare_dataset(self.workspace)
+
+    def dataset_counts(self) -> dict[str, dict[str, int]]:
+        from .training import dataset_counts
+
+        if not store.is_unlinked_path(self.dataset_path):
+            raise ValueError("Dataset workspace cannot be a symbolic link.")
+        return dataset_counts(self.dataset_path)
 
     def open_dataset(self) -> None:
         directory = self.prepare_dataset()
@@ -235,26 +99,18 @@ class TrainingWorker:
         subprocess.run(command, check=True, timeout=10, stdout=subprocess.DEVNULL)
 
     def _recover_runs(self) -> None:
-        jobs = _disk_jobs(self.workspace)
-        for job in jobs:
-            if job.get("status") not in TERMINAL_STATUSES:
-                job.update(
-                    status="interrupted",
-                    updated_at=_utc_now(),
-                    error={"code": "service_restarted", "message": "The detector was stopped."},
-                )
-                _write_job(self.workspace, job)
-        if any(job["status"] in TERMINAL_STATUSES - {"completed"} for job in jobs):
-            try:
-                with _training_lease(self.workspace):
-                    _cleanup_failed_runs(self.workspace)
-            except TrainingBusyError:
-                # The orphaned child has observed EOF, but may still be unwinding.
-                # The next child will clean up once it obtains the same lease.
-                pass
+        if not store.recover_interrupted_jobs(self.workspace):
+            return
+        try:
+            with _training_lease(self.workspace):
+                store.cleanup_failed_runs(self.workspace)
+        except TrainingBusyError:
+            # The orphaned child has observed EOF, but may still be unwinding.
+            # The next child will clean up once it obtains the same lease.
+            pass
 
     def jobs(self) -> list[dict]:
-        jobs = {job["id"]: job for job in _disk_jobs(self.workspace)}
+        jobs = {job["id"]: job for job in store.list_jobs(self.workspace)}
         active = self._active
         if active is not None:
             jobs[active["id"]] = dict(active)
@@ -263,35 +119,30 @@ class TrainingWorker:
     def get(self, identifier: str) -> dict:
         if self._active is not None and self._active["id"] == identifier:
             return dict(self._active)
-        return _read_job(self.workspace, identifier)
+        return store.read_job(self.workspace, identifier)
+
+    def prepare_for_update(self) -> bool:
+        """Close admission only if no training task is still active."""
+        if self._task is not None and not self._task.done():
+            return False
+        self._closing = True
+        return True
 
     def start(self) -> dict:
-        if self._closing or (self._task is not None and not self._task.done()):
+        if self._closing:
+            raise TrainingBusyError("The detector is stopping. Reopen it to start training.")
+        if self._task is not None and not self._task.done():
             raise TrainingBusyError("Wait for the current training run to finish.")
         self.prepare_dataset()
-        _make_directory(self.workspace / "runs")
-        identifier = uuid.uuid4().hex
-        _run_directory(self.workspace, identifier).mkdir(mode=0o700)
-        now = _utc_now()
-        job = {
-            "id": identifier,
-            "status": "queued",
-            "phase": "scanning",
-            "completed": 0,
-            "total": 0,
-            "created_at": now,
-            "updated_at": now,
-            "error": None,
-        }
-        _write_job(self.workspace, job)
+        job = store.create_queued_job(self.workspace)
         self._active = job
         self._task = asyncio.create_task(self._run(job))
         return dict(job)
 
     def cancel(self, identifier: str) -> dict:
         job = self.get(identifier)
-        if job["status"] not in TERMINAL_STATUSES and self._active is not None:
-            self._active.update(status="cancelling", updated_at=_utc_now())
+        if job["status"] not in store.TERMINAL_STATUSES and self._active is not None:
+            self._active.update(status="cancelling", updated_at=store.utc_now())
             self._signal_cancel()
             return dict(self._active)
         return job
@@ -332,8 +183,8 @@ class TrainingWorker:
         process = None
         try:
             if job["status"] != "cancelling":
-                job.update(status="running", updated_at=_utc_now())
-                _write_job(self.workspace, job)
+                job.update(status="running", updated_at=store.utc_now())
+                store.write_job(self.workspace, job)
                 process = self._process = await self._spawn(job["id"])
                 assert process.stdin is not None and process.stdout is not None
                 if job["status"] == "cancelling":
@@ -350,19 +201,21 @@ class TrainingWorker:
                     if (
                         message.get("type") == "progress"
                         and isinstance(message.get("phase"), str)
-                        and message["phase"] in TRAINING_PHASES
-                        and _counts(message.get("completed"), message.get("total"))
+                        and message["phase"] in store.TRAINING_PHASES
+                        and store.valid_progress_counts(
+                            message.get("completed"), message.get("total")
+                        )
                     ):
                         job.update(
                             phase=message["phase"],
                             completed=message["completed"],
                             total=message["total"],
-                            updated_at=_utc_now(),
+                            updated_at=store.utc_now(),
                         )
                     elif (
                         message.get("type") == "result"
                         and message.get("status") in ("completed", "failed", "cancelled")
-                        and _job_error(message.get("error"))
+                        and store.valid_job_error(message.get("error"))
                     ):
                         completion = {"status": message["status"], "error": message.get("error")}
                 returncode = await process.wait()
@@ -376,10 +229,7 @@ class TrainingWorker:
                     raise RuntimeError("The training worker exited without a valid result.")
                 result = completion
                 if result["status"] == "completed":
-                    for name in ARTIFACT_NAMES:
-                        artifact = _run_directory(self.workspace, job["id"]) / "artifacts" / name
-                        if not _regular_path(artifact) or not artifact.is_file():
-                            raise RuntimeError("A completed run is missing an artifact.")
+                    store.validate_artifacts(self.workspace, job["id"])
         except Exception:
             logger.exception("Local training run failed")
             result = {
@@ -402,9 +252,9 @@ class TrainingWorker:
                         self._kill_worker(process)
                         await process.communicate()
             self._process = None
-            job.update(result, updated_at=_utc_now())
+            job.update(result, updated_at=store.utc_now())
             try:
-                _write_job(self.workspace, job)
+                store.write_job(self.workspace, job)
             except OSError:
                 logger.exception("Could not save the result of local training")
                 job.update(
@@ -414,7 +264,7 @@ class TrainingWorker:
             if job["status"] != "completed":
                 try:
                     with _training_lease(self.workspace):
-                        _remove_unpublished_output(self.workspace, job)
+                        store.remove_unpublished_output(self.workspace, job["id"])
                 except (OSError, TrainingBusyError):
                     logger.warning("Could not clean unpublished training output", exc_info=True)
 
@@ -434,7 +284,7 @@ def _main() -> None:
     parser.add_argument("workspace", type=Path)
     parser.add_argument("identifier")
     args = parser.parse_args()
-    output = _run_directory(args.workspace, args.identifier) / "artifacts"
+    output = store.artifacts_directory(args.workspace, args.identifier)
     cancel = threading.Event()
 
     def watch_parent() -> None:
@@ -455,7 +305,7 @@ def _main() -> None:
     threading.Thread(target=watch_parent, daemon=True).start()
     try:
         with _training_lease(args.workspace):
-            _cleanup_failed_runs(args.workspace)
+            store.cleanup_failed_runs(args.workspace)
             run_training(
                 args.workspace,
                 output,
@@ -468,7 +318,7 @@ def _main() -> None:
     except TrainingBusyError as exc:
         send(type="result", status="failed", error={"code": "training_busy", "message": str(exc)})
     except TrainingError as exc:
-        send(type="result", status="failed", error={"code": exc.code, "message": str(exc)})
+        send(type="result", status="failed", error=_job_failure(exc.code, str(exc), exc.issues))
     else:
         send(type="result", status="completed")
 

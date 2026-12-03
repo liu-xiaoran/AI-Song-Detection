@@ -24,6 +24,11 @@ from . import __version__
 
 APP_ID = "ai-song-detection"
 STATE_ENV = "AI_SONG_DETECTION_STATE_DIR"
+UPDATE_STOP_PATH = "/_control/update-stop"
+TRAINING_UPDATE_MESSAGE = (
+    "Training is in progress. Wait for it to finish or cancel it on the Training page, "
+    "then retry the update."
+)
 
 
 class LauncherError(RuntimeError):
@@ -444,7 +449,8 @@ def status() -> dict:
     with _lock() as directory:
         state = _read_state(directory)
         if state and (health := _health(state)):
-            return _public(state, directory, ready=_ready(health))
+            active_model = {key: health[key] for key in ("model", "model_warning") if key in health}
+            return _public(state, directory, ready=_ready(health), **active_model)
         if _service_lease_held():
             return {
                 "status": "running",
@@ -491,20 +497,58 @@ def _process_running(pid: int) -> bool:
         return True
 
 
-def stop(timeout: float = 90) -> dict:
-    """Gracefully stop only the instance that proves the saved app/instance identity."""
+def _update_stop_path(state: dict, health: dict) -> str:
+    if health.get("update_stop_supported") is True:
+        return UPDATE_STOP_PATH
+    training_available = health.get("training_available")
+    if training_available is False or (
+        "training_available" not in health
+        and "model" not in health
+        and isinstance(health.get("model_loaded"), bool)
+        and isinstance(health.get("ffmpeg_available"), bool)
+    ):
+        return "/_control/stop"
+    if training_available is True:
+        information = _request(state["url"] + "/api/v1/training")
+        if information and information[0] == 200 and isinstance(information[1], dict):
+            jobs = information[1].get("jobs")
+            if isinstance(jobs, list) and all(isinstance(job, dict) for job in jobs):
+                statuses = [job.get("status") for job in jobs]
+                if any(status in ("queued", "running", "cancelling") for status in statuses):
+                    raise LauncherError(TRAINING_UPDATE_MESSAGE)
+                if all(
+                    status in ("completed", "failed", "cancelled", "interrupted")
+                    for status in statuses
+                ):
+                    # An idle legacy server can still accept training between the
+                    # read-only check and its unconditional shutdown route.
+                    raise LauncherError(
+                        "The running version cannot safely stop for an update. Confirm the "
+                        "Training page is idle, stop the app from its desktop entry, then retry."
+                    )
+    raise LauncherError(
+        "Could not verify training status. Check the Training page and wait for any run or "
+        "cancel it there. Stop the app from its desktop entry, then retry the update."
+    )
+
+
+def _stop(timeout: float, *, protect_training: bool) -> dict:
     if not math.isfinite(timeout) or timeout <= 0:
         raise LauncherError("The shutdown timeout must be a finite value greater than zero.")
     with _lock(timeout=max(120, timeout + 10)) as directory:
         state = _read_state(directory)
-        if not state or not _health(state):
+        health = _health(state) if state else None
+        if not health:
             if _service_lease_held():
                 raise LauncherError(
                     f"The detector is still running but its control service is unreachable. No process was killed and the instance record was preserved. See {directory / 'service.log'}"
                 )
             (directory / "instance.json").unlink(missing_ok=True)
             return {"status": "stopped", "was_running": False}
-        response = _request(state["url"] + "/_control/stop", token=state["control_token"])
+        route = _update_stop_path(state, health) if protect_training else "/_control/stop"
+        response = _request(state["url"] + route, token=state["control_token"])
+        if response and response[0] == 409 and route == UPDATE_STOP_PATH:
+            raise LauncherError(TRAINING_UPDATE_MESSAGE)
         if not response or response[0] != 202:
             raise LauncherError(
                 "The running instance did not accept the stop request. No process was killed."
@@ -519,3 +563,13 @@ def stop(timeout: float = 90) -> dict:
         raise LauncherError(
             "The detector is still finishing an active request. Try stop again shortly."
         )
+
+
+def stop(timeout: float = 90) -> dict:
+    """Gracefully stop only the instance that proves the saved app/instance identity."""
+    return _stop(timeout, protect_training=False)
+
+
+def stop_for_update(timeout: float = 90) -> dict:
+    """Stop the verified instance for an update only when training can be preserved."""
+    return _stop(timeout, protect_training=True)

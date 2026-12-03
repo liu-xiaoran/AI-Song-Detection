@@ -1,6 +1,8 @@
 # Local training
 
-Open the installed desktop app and select **Train a model**. If the entry is missing, [update the installation](operations.md#maintenance-and-offline-installation), then stop and reopen the managed service. Use **Open dataset folder** to create and open the workspace for that installation. The app processes the songs and trains on your CPU. You can do this offline after installation.
+Open the installed desktop app and select **Train a model**. If the entry is missing on an older installation, follow the [upgrade instructions](operations.md#maintenance-and-offline-installation) and reopen the app. For the first upgrade from an older build with training, use the current source installer. Before stopping the older app for the upgrade or using its `update` command, wait for training to finish or cancel it and wait for cancellation to complete.
+
+Use **Open dataset folder** to create and open the workspace for that installation. The app processes the songs and trains on your CPU. You can do this offline after installation.
 
 ## Prepare songs
 
@@ -13,15 +15,17 @@ Copy audio that you have permission to use into the four folders.
 | `test/human/` | Independent human recordings for comparison |
 | `test/ai/` | Independent AI-generated recordings for comparison |
 
+Use audio with at least 10 seconds, a sample rate of 16–96 kHz, and mono or stereo channels. The folder counts include files with supported audio extensions. Training checks which of those files can be decoded and used.
+
 Add recordings from the new generator you want to detect, alongside representative human recordings. Include earlier generators in both splits if you want to measure whether the candidate retains that coverage. Optionally put AI songs under `ai/new/<generator-version>/` or `ai/known/<generator-version>/` for per-generator comparisons.
 
-Each split needs at least one usable recording of each label. The app reports audio it could not process and counts exact copies only once within the same split and label. Exact copies across splits or conflicting labels stop the run. Keep each source song, its clips, stems and re-encodings in the same split because editing audio can change its hash. Use a fresh holdout after repeatedly choosing models from the same comparison results.
+Each split needs at least one usable recording of each label. If a class has no usable recordings, the failed run lists examples of the affected files and their errors. Replace those files or add usable recordings before retrying. The app counts exact copies once within the same split and label. Exact copies across splits or conflicting labels stop the run. Keep each source song, its clips, stems and re-encodings in the same split because editing audio can change its hash. Use a fresh holdout after repeatedly choosing models from the same comparison results.
 
 ## Run and read the comparison
 
 Select **Start training**. The trainer starts from the bundled classifier's weights and extracts the same features used in regular detection. It compares both models on the first 300 seconds of every eligible test song with the same decision thresholds.
 
-The trainer adjusts a linear classifier over the existing spectral features. Whether it improves detection of a new generator depends on the patterns available in those features and the recordings you supply.
+The trainer updates the logistic regression weights and bias and penalizes large changes from the built-in parameters. The same 3,585-value *fakeprint* is used throughout. Whether training improves detection of a new generator depends on the spectral patterns captured in those features and the recordings you supply. [How the detector works](../README.md#model-reference-and-runtime-cost)
 
 The comparison shows both models, sample counts, and trained-minus-built-in changes in percentage points.
 

@@ -12,7 +12,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from ai_song_detection import installer, maintenance
+from ai_song_detection import detector, installer, maintenance
 
 
 @pytest.fixture
@@ -176,6 +176,31 @@ def test_shell_setup_is_opt_in_idempotent_and_never_overwrites(installed, tmp_pa
     with pytest.raises(maintenance.MaintenanceError, match="different command"):
         maintenance.shell_setup(directory)
     assert entry.read_text() == "my command"
+
+
+@pytest.mark.parametrize("fallback", [False, True])
+def test_doctor_distinguishes_built_in_model_from_running_selection(
+    installed, monkeypatch, fallback
+):
+    builtin = {"sha256": "built-in"}
+    active = builtin if fallback else {"sha256": "candidate", "source": "custom"}
+    warning = "Using the built-in model." if fallback else None
+    monkeypatch.setattr(detector, "Detector", lambda: SimpleNamespace(model=builtin))
+    monkeypatch.setattr(maintenance.shutil, "which", lambda name: name)
+    monkeypatch.setattr(
+        maintenance.subprocess, "run", lambda *args, **kwargs: SimpleNamespace(stdout="version\n")
+    )
+    monkeypatch.setattr(
+        maintenance.launcher,
+        "status",
+        lambda: {"status": "running", "ready": True, "model": active, "model_warning": warning},
+    )
+
+    checks = {row["name"]: row for row in maintenance.doctor()["checks"]}
+    assert checks["model"]["detail"]["scope"] == "built-in"
+    assert checks["model"]["detail"]["model"] == builtin
+    assert checks["service"]["detail"]["model"] == active
+    assert checks["service"]["detail"]["model_warning"] == warning
 
 
 def test_diagnostics_omits_raw_sensitive_files(installed, monkeypatch, tmp_path):

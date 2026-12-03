@@ -130,13 +130,18 @@ def doctor() -> dict:
 
     check("python", lambda: {"version": platform.python_version(), "executable": sys.executable})
 
-    def model():
+    def bundled_model():
         from .detector import Detector
 
         detector = Detector()
-        return {"loaded": True, "provider": "CPUExecutionProvider", "model": detector.model}
+        return {
+            "scope": "built-in",
+            "loaded": True,
+            "provider": "CPUExecutionProvider",
+            "model": detector.model,
+        }
 
-    check("model", model)
+    check("model", bundled_model)
     for command in ("ffmpeg", "ffprobe"):
 
         def audio_tool(command=command):

@@ -38,15 +38,32 @@
           <section class="panel training-panel" aria-labelledby="dataset-title">
             <h2 id="dataset-title">Prepare the dataset</h2>
             <p>Put your labeled songs in the folders below. Keep alternate versions, edits, and exports of each song in the same split.</p>
-            <div class="dataset-layout">
-              <div><h3>Training songs</h3><ul><li><code>train/human/</code></li><li><code>train/ai/</code></li></ul></div>
-              <div><h3>Test songs</h3><ul><li><code>test/human/</code></li><li><code>test/ai/</code></li></ul></div>
+            <div class="dataset-layout" id="dataset-counts" aria-describedby="dataset-counts-help" aria-live="polite">
+              <div>
+                <h3>Training songs</h3>
+                <ul>
+                  <li><code>train/human/</code><span id="count-train-human" class="dataset-count">—</span></li>
+                  <li><code>train/ai/</code><span id="count-train-ai" class="dataset-count">—</span></li>
+                </ul>
+              </div>
+              <div>
+                <h3>Test songs</h3>
+                <ul>
+                  <li><code>test/human/</code><span id="count-test-human" class="dataset-count">—</span></li>
+                  <li><code>test/ai/</code><span id="count-test-ai" class="dataset-count">—</span></li>
+                </ul>
+              </div>
             </div>
+            <p id="dataset-counts-help">Counts include supported audio files. Training checks whether each file can be analyzed.</p>
+            <p id="dataset-counts-status" class="dataset-counts-status" role="status" hidden></p>
             <p>Optional AI subfolders let you compare known and new generators. For example, put test songs in <code>test/ai/known/Suno-v5/</code> or <code>test/ai/new/Generator-v1/</code>.</p>
             <div class="dataset-location">
               <span>Dataset folder</span>
               <code id="dataset-path"></code>
-              <button class="small-button" id="open-dataset" type="button">Open dataset folder</button>
+              <div class="dataset-actions">
+                <button class="small-button" id="open-dataset" type="button">Open dataset folder</button>
+                <button class="small-button" id="refresh-dataset" type="button" disabled>Refresh counts</button>
+              </div>
             </div>
           </section>
           <section class="panel training-panel training-run" aria-labelledby="run-title">
@@ -64,6 +81,10 @@
               <progress id="training-progress-bar" aria-label="Training progress"></progress>
               <button class="small-button" id="cancel-training" type="button" hidden>Cancel training</button>
               <p class="error-message" id="training-run-issue" hidden></p>
+              <div class="training-file-issues" id="training-file-issues" hidden>
+                <h3>Files to check</h3>
+                <ul id="training-file-issue-list"></ul>
+              </div>
             </div>
             <p class="training-feedback" id="training-feedback" role="status" hidden></p>
             <p class="error-message" id="training-error" role="alert" hidden></p>
@@ -98,16 +119,49 @@
             <summary>Evaluation notes</summary>
             <ul id="training-limitations"></ul>
           </details>
-          <div class="training-report-actions">
-            <button class="analyze-button" id="activate-model" type="button">Use this model</button>
-            <div class="export-actions" aria-label="Download training artifacts">
-              <a class="small-button" id="comparison-json" download="comparison.json">JSON report</a>
-              <a class="small-button" id="comparison-csv" download="comparison.csv">CSV report</a>
-              <a class="small-button" id="candidate-onnx" download="model.onnx">ONNX model</a>
-              <a class="small-button" id="candidate-metadata" download="model.json">Model metadata</a>
+          <section class="training-songs" id="training-songs" aria-labelledby="training-songs-title" hidden>
+            <h3 id="training-songs-title">Review test songs</h3>
+            <div class="training-song-filter">
+              <label for="training-song-filter">Show</label>
+              <select id="training-song-filter">
+                <option value="regressions">Built-in correct, trained wrong or uncertain</option>
+                <option value="failed">Failed analyses</option>
+                <option value="all">All test records</option>
+              </select>
             </div>
-          </div>
-          <p class="training-feedback" id="training-selection-feedback" role="status" hidden></p>
+            <p id="training-song-status" role="status"></p>
+            <div class="training-table-scroll" id="training-song-table" tabindex="0" role="region" aria-label="Per-song comparison" hidden>
+              <table class="training-table training-song-table">
+                <thead><tr><th scope="col">Song</th><th scope="col">Dataset label</th><th scope="col">Built-in</th><th scope="col">Trained</th></tr></thead>
+                <tbody id="training-song-rows"></tbody>
+              </table>
+            </div>
+            <div class="dataset-actions" id="training-song-pages" hidden>
+              <button class="small-button" id="training-song-prev" type="button">Previous page</button>
+              <button class="small-button" id="training-song-next" type="button">Next page</button>
+            </div>
+          </section>
+          <section class="training-activation" aria-labelledby="training-activation-title">
+            <h3 id="training-activation-title">Before switching models</h3>
+            <p>Built-in → trained model</p>
+            <dl class="training-activation-metrics">
+              <div><dt>Human false positive rate</dt><dd id="training-activation-fpr"></dd></div>
+              <div><dt>Uncertain decisions</dt><dd id="training-activation-uncertain"></dd></div>
+              <div><dt>Failed analyses</dt><dd id="training-activation-failed"></dd></div>
+            </dl>
+            <p class="training-report-warning" id="training-activation-known" hidden></p>
+            <p id="training-activation-scope">The selected model applies to new detections in the installed web app, its HTTP API, and its command-line wrapper. Requests already accepted keep their model.</p>
+            <div class="training-report-actions">
+              <button class="analyze-button" id="activate-model" type="button" aria-describedby="training-activation-scope">Use this model</button>
+              <div class="export-actions" aria-label="Download training artifacts">
+                <a class="small-button" id="comparison-json" download="comparison.json">JSON report</a>
+                <a class="small-button" id="comparison-csv" download="comparison.csv">CSV report</a>
+                <a class="small-button" id="candidate-onnx" download="model.onnx">ONNX model</a>
+                <a class="small-button" id="candidate-metadata" download="model.json">Model metadata</a>
+              </div>
+            </div>
+            <p class="training-feedback" id="training-selection-feedback" role="status" hidden></p>
+          </section>
         </section>
 
         <section class="panel training-panel training-history" aria-labelledby="training-history-title">

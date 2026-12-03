@@ -20,10 +20,12 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from . import APP_ID, __version__
 from .detector import AudioError, Detector
 from .jobs import JobStore
+from .launcher import TRAINING_UPDATE_MESSAGE, UPDATE_STOP_PATH
 from .model_selection import ModelSelection
 from .schemas import DetectionJob, DetectionResult
 from .training_routes import router as training_router
-from .training_worker import TrainingWorker, training_workspace
+from .training_store import training_workspace
+from .training_worker import TrainingWorker
 
 MAX_UPLOAD_BYTES = 100 * 1024 * 1024
 MAX_REQUEST_BYTES = MAX_UPLOAD_BYTES + 1024 * 1024
@@ -200,6 +202,7 @@ async def health(request: Request):
             "model_loaded": loaded,
             "ffmpeg_available": ffmpeg,
             "training_available": getattr(request.app.state, "training", None) is not None,
+            "update_stop_supported": True,
             "model": getattr(detector, "model", None),
             "model_warning": getattr(request.app.state, "training_model_warning", None),
         },
@@ -211,6 +214,16 @@ async def health(request: Request):
 @app.post("/_control/stop", include_in_schema=False)
 async def stop_managed_service(request: Request):
     """Private launcher control; never accept browser-originated shutdown requests."""
+    return _managed_shutdown(request, protect_training=False)
+
+
+@app.post(UPDATE_STOP_PATH, include_in_schema=False)
+async def stop_managed_service_for_update(request: Request):
+    """Stop for a release switch without cancelling an accepted training run."""
+    return _managed_shutdown(request, protect_training=True)
+
+
+def _managed_shutdown(request: Request, *, protect_training: bool):
     token = getattr(request.app.state, "control_token", "")
     shutdown = getattr(request.app.state, "request_shutdown", None)
     if not token or not callable(shutdown):
@@ -223,6 +236,9 @@ async def stop_managed_service(request: Request):
         or not secrets.compare_digest(provided.encode("utf-8"), token.encode("utf-8"))
     ):
         raise HTTPException(403, detail="Control request denied")
+    training = getattr(request.app.state, "training", None)
+    if protect_training and training is not None and not training.prepare_for_update():
+        raise fail(409, "training_busy", TRAINING_UPDATE_MESSAGE)
     return JSONResponse(
         {"status": "stopping"},
         status_code=202,

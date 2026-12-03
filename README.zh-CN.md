@@ -10,9 +10,22 @@
 
 检测和桌面训练均在运行应用的电脑上使用 CPU 完成，安装后可离线使用。内置检测器使用 MIT 许可的 fakeprint 模型。[lofcz/ai-music-detector](https://github.com/lofcz/ai-music-detector)
 
-## 桌面安装
+## 从源码试用检测
 
-下载并解压本项目，然后运行适用于当前电脑的安装程序：
+准备 Python 3.11–3.13 和 [uv](https://docs.astral.sh/uv/getting-started/installation/)，在项目目录运行以下命令。首次同步需要联网。
+
+```bash
+uv sync --frozen
+uv run --no-sync python -B scripts/demo_detection.py
+```
+
+演示会生成一段 12 秒的合成 WAV，通过命令行运行内置检测器，并输出判定、分数与模型校验值。WAV 和 JSON 报告保存在临时目录，退出时清理。结果用于验证检测器能处理合成音频。
+
+从源码运行 `launch`、前台 `serve` 或 Docker 时仅提供检测。要在本机训练，请按下方步骤安装桌面版。
+
+## 安装桌面版进行检测和训练
+
+[下载项目源码 ZIP](https://github.com/liu-xiaoran/AI-Song-Detection/archive/refs/heads/main.zip)，解压后运行适用于当前电脑的安装程序。
 
 | 平台 | 首次安装 |
 | --- | --- |
@@ -25,7 +38,7 @@
 
 重复点击启动入口会重新打开已有实例。如果首选端口被其他应用占用，启动器会选择可用端口。关闭浏览器不会停止检测服务；使用完毕后，可通过桌面的 **Stop AI Song Detection** 入口或 `stop` 命令停止服务。
 
-在已安装的桌面版中打开 **Train a model** 开始训练。旧版安装可通过已安装的命令入口运行 `update`，或运行最新项目压缩包中的安装程序。更新后停止并重新打开应用，使新版本生效。
+在已安装的桌面版中打开 **Train a model** 开始训练。已支持训练的旧版首次升级到当前版本时，请运行当前源码压缩包中的安装程序。为升级而停止旧版应用或运行旧版的 `update` 前，请等待训练完成，或取消训练并等待取消完成。[升级说明](docs/operations.md#maintenance-and-offline-installation)
 
 macOS 或 Windows 可能会对下载的未签名脚本显示来源或安全提示。安装程序不会关闭 Gatekeeper、SmartScreen 或企业安全策略。这些脚本安装程序不是已签名的消费级应用安装包。
 
@@ -96,17 +109,17 @@ AI 分数是上述判定规则使用的模型输出。报告包含分数、判�
 
 ## 模型参考与运行成本
 
+一些神经音频解码器用转置卷积做上采样，可能在频谱上留下等间距的窄峰。检测器先对频谱做时间平均，再减去 1–8 kHz 内的局部频谱基线，得到 3585 维频谱指纹（*fakeprint*），交给逻辑回归打分。本地自训练沿用同一套特征提取方法，从内置模型出发更新分类器的权重和偏置。[频谱伪影原理论文](https://arxiv.org/abs/2506.19108)
+
 上游项目在包含 17,866 个样本的留出测试集上[报告了 99.88% 的准确率](https://github.com/lofcz/ai-music-detector/tree/6ba389e94a179ac90f3eb134b741ef37baa30434#performance)。
 
 本地 CPU 推理无需按请求支付检测服务费用。延迟和实际成本取决于硬件、歌曲时长、并发量和部署方式。数据集评估和性能测量方法见[评估计划](docs/evaluation.md)。
 
 ## 开发
 
-开发需要 Python 3.11–3.13、[uv](https://docs.astral.sh/uv/getting-started/installation/)，以及已加入 PATH 的 FFmpeg/ffprobe。桌面安装程序会自行准备所需环境。
+先用上面的同步命令准备源码环境。开发时需将 FFmpeg 和 ffprobe 加入 PATH，浏览器逻辑测试使用 Node.js 24。
 
 ```bash
-uv sync --frozen
-uv run ai-song-detection launch
 uv run pytest
 uv run ruff check .
 node --test tests/browser/connection.test.cjs

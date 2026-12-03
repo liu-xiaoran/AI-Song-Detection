@@ -10,6 +10,8 @@ from fastapi.testclient import TestClient
 
 from ai_song_detection import server
 from ai_song_detection.detector import AudioError
+from ai_song_detection.launcher import UPDATE_STOP_PATH
+from ai_song_detection.training_worker import TrainingBusyError, TrainingWorker
 
 
 class RecordingDetector:
@@ -123,6 +125,53 @@ def test_managed_shutdown_requires_private_token_and_no_browser_origin(client):
         asyncio.run(scenario())
     finally:
         del server.app.state.request_shutdown
+
+
+def test_update_shutdown_guards_active_training_and_closes_admission(client, tmp_path, monkeypatch):
+    calls = []
+    worker = TrainingWorker(tmp_path.resolve())
+    monkeypatch.setattr(server.app.state, "training", worker)
+    monkeypatch.setattr(server.app.state, "control_token", "test-only-secret")
+    monkeypatch.setattr(
+        server.app.state, "request_shutdown", lambda: calls.append("stopping"), raising=False
+    )
+
+    async def scenario():
+        allowed = {"X-AI-Song-Control": "test-only-secret"}
+        done = asyncio.Event()
+
+        async def wait(_job):
+            await done.wait()
+
+        monkeypatch.setattr(worker, "_run", wait)
+        transport = httpx.ASGITransport(app=server.app, client=("127.0.0.1", 12345))
+        async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as api:
+            assert (await api.get("/health")).json()["update_stop_supported"] is True
+            assert (await api.post(UPDATE_STOP_PATH)).status_code == 403
+            assert (
+                await api.post(UPDATE_STOP_PATH, headers=allowed | {"Origin": "http://testserver"})
+            ).status_code == 403
+            identifier = worker.start()["id"]
+            try:
+                for status in ("queued", "running", "cancelling"):
+                    worker._active["status"] = status
+                    rejected = await api.post(UPDATE_STOP_PATH, headers=allowed)
+                    assert rejected.status_code == 409
+                    assert rejected.json()["detail"]["code"] == "training_busy"
+                    assert worker.get(identifier)["status"] == status
+                    assert calls == []
+                assert (await api.post("/_control/stop", headers=allowed)).status_code == 202
+                assert calls == ["stopping"]
+            finally:
+                done.set()
+                await worker._task
+            accepted = await api.post(UPDATE_STOP_PATH, headers=allowed)
+            assert accepted.status_code == 202
+            assert calls == ["stopping", "stopping"]
+            with pytest.raises(TrainingBusyError, match="detector is stopping"):
+                worker.start()
+
+    asyncio.run(scenario())
 
 
 def test_success_sanitizes_filename_and_removes_temporary_file(client):

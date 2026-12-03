@@ -3,6 +3,7 @@
 const byId = (id) => document.getElementById(id);
 const api = "/api/v1/training";
 const pendingStatuses = new Set(["queued", "running", "cancelling"]);
+const datasetFolders = [["train", "human"], ["train", "ai"], ["test", "human"], ["test", "ai"]];
 const phaseLabels = {
   scanning: "Checking dataset folders",
   extracting_train: "Extracting training features",
@@ -27,7 +28,16 @@ const metrics = [
   ["Correct decisions across all test songs", "correct_decisions_of_all_inputs", "total"],
 ];
 const aiRate = metrics[0][1];
+const humanFalsePositiveRate = metrics[1][1];
 const percent = new Intl.NumberFormat("en", { style: "percent", maximumFractionDigits: 1 });
+const perSongPageSize = 20;
+const expectedAssessment = { ai: "likely_ai_generated", human: "likely_human_created" };
+const assessmentLabels = {
+  likely_ai_generated: "Likely AI-generated",
+  likely_human_created: "Likely human-created",
+  uncertain: "Uncertain",
+};
+const knownCohortWarning = /\bknown[- ]generator cohort\b/i;
 let workspace = null;
 let currentJob = null;
 let reportJobId = null;
@@ -35,6 +45,10 @@ let reportRequest = 0;
 let refreshing = false;
 let polling = false;
 let commandPending = false;
+let loadingDatasetCounts = false;
+let reportSongs = [];
+let filteredSongs = [];
+let songPage = 0;
 
 class RequestError extends Error {
   constructor(message, status) {
@@ -90,6 +104,49 @@ function jobError(job) {
   return typeof job.error === "string" ? job.error : job.error?.message;
 }
 
+function fileIssueRows(job) {
+  const issues = job?.error?.issues;
+  if (job?.status !== "failed" || !Array.isArray(issues)) return [];
+  return issues
+    .filter((issue) => typeof issue?.path === "string" && typeof issue.message === "string")
+    .map((issue) => {
+      const row = document.createElement("li");
+      const path = document.createElement("code");
+      path.textContent = issue.path;
+      const message = document.createElement("span");
+      message.textContent = issue.message;
+      row.append(path, message);
+      return row;
+    });
+}
+
+async function loadDatasetCounts() {
+  if (!workspace || loadingDatasetCounts) return;
+  loadingDatasetCounts = true;
+  const refresh = byId("refresh-dataset");
+  refresh.disabled = true;
+  byId("dataset-counts").setAttribute("aria-busy", "true");
+  setMessage("dataset-counts-status", "Checking folder counts…");
+  let counts;
+  try {
+    const data = await request(`${api}/dataset`);
+    const values = datasetFolders.map(([split, label]) => data.counts?.[split]?.[label]);
+    if (values.every((count) => Number.isSafeInteger(count) && count >= 0)) counts = values;
+  } catch {
+    // Counts are advisory. The training request validates the dataset independently.
+  } finally {
+    datasetFolders.forEach(([split, label], index) => {
+      const count = counts?.[index];
+      byId(`count-${split}-${label}`).textContent =
+        count === undefined ? "—" : `${count} ${count === 1 ? "file" : "files"}`;
+    });
+    setMessage("dataset-counts-status", counts ? "" : "Folder counts are unavailable. Try refreshing them.");
+    byId("dataset-counts").setAttribute("aria-busy", "false");
+    refresh.disabled = !workspace;
+    loadingDatasetCounts = false;
+  }
+}
+
 function renderControls() {
   const allowed = Boolean(workspace && !commandPending);
   const inProgress = jobInProgress();
@@ -113,6 +170,9 @@ function renderActiveModel() {
 function renderJob(job) {
   currentJob = job;
   byId("training-progress").hidden = !job;
+  const issues = fileIssueRows(job);
+  byId("training-file-issues").hidden = issues.length === 0;
+  byId("training-file-issue-list").replaceChildren(...issues);
   if (job) {
     const progress = byId("training-progress-bar");
     const inProgress = jobInProgress();
@@ -159,6 +219,17 @@ function renderHistory() {
       error.textContent = errorMessage;
       info.append(error);
     }
+    const issues = fileIssueRows(job);
+    if (issues.length) {
+      const details = document.createElement("details");
+      details.className = "training-file-issues";
+      const summary = document.createElement("summary");
+      summary.textContent = "Files to check";
+      const list = document.createElement("ul");
+      list.append(...issues);
+      details.append(summary, list);
+      info.append(details);
+    }
     row.append(info);
     if (job.status === "completed") {
       const view = document.createElement("button");
@@ -176,14 +247,15 @@ function renderHistory() {
   byId("training-history-list").replaceChildren(...rows);
 }
 
-function addCell(row, text, { heading = false, count } = {}) {
+function addCell(row, text, { heading = false, count, detail } = {}) {
   const cell = document.createElement(heading ? "th" : "td");
   if (heading) cell.scope = "row";
   cell.textContent = text;
-  if (Number.isInteger(count) && count >= 0) {
-    const samples = document.createElement("small");
-    samples.textContent = `n = ${count}`;
-    cell.append(samples);
+  const note = Number.isInteger(count) && count >= 0 ? `n = ${count}` : detail;
+  if (note) {
+    const extra = document.createElement("small");
+    extra.textContent = note;
+    cell.append(extra);
   }
   row.append(cell);
 }
@@ -212,6 +284,84 @@ function aiComparisonRows(groups) {
   });
 }
 
+function songRegressed(song) {
+  const expected = expectedAssessment[song.label];
+  const baseline = song.baseline;
+  const candidate = song.candidate;
+  return !song.excluded
+    && !baseline?.error && baseline?.assessment === expected
+    && !candidate?.error && Object.hasOwn(assessmentLabels, candidate?.assessment)
+    && candidate.assessment !== expected;
+}
+
+function songAnalysisFailed(song) {
+  return !song.excluded && Boolean(song.baseline?.error || song.candidate?.error);
+}
+
+function addSongOutcome(row, outcome, excluded) {
+  let result = assessmentLabels[outcome?.assessment] || "Unavailable";
+  if (excluded) result = "Excluded";
+  else if (outcome?.error) result = "Failed";
+  addCell(row, result, { detail: outcome?.error });
+}
+
+function renderSongPage() {
+  const start = songPage * perSongPageSize;
+  const end = Math.min(start + perSongPageSize, filteredSongs.length);
+  const rows = filteredSongs.slice(start, end).map((song) => {
+    const row = document.createElement("tr");
+    const parts = song.path.split("/");
+    const filename = parts.pop();
+    addCell(row, filename, { heading: true, detail: parts.join("/") });
+    addCell(row, song.label === "human" ? "Human-created" : "AI-generated");
+    addSongOutcome(row, song.baseline, song.excluded);
+    addSongOutcome(row, song.candidate, song.excluded);
+    return row;
+  });
+  byId("training-song-rows").replaceChildren(...rows);
+  byId("training-song-table").hidden = rows.length === 0;
+  byId("training-song-pages").hidden = filteredSongs.length <= perSongPageSize;
+  byId("training-song-prev").disabled = start === 0;
+  byId("training-song-next").disabled = end === filteredSongs.length;
+  setMessage("training-song-status", rows.length
+    ? `Showing ${start + 1}–${end} of ${filteredSongs.length} records.`
+    : "No test songs match this filter.");
+}
+
+function updateSongFilter() {
+  const filter = byId("training-song-filter").value;
+  const predicate = { regressions: songRegressed, failed: songAnalysisFailed }[filter];
+  filteredSongs = predicate ? reportSongs.filter(predicate) : reportSongs;
+  songPage = 0;
+  renderSongPage();
+}
+
+function summaryCount(summary, metric) {
+  const counts = summary[metric];
+  const values = [counts?.human, counts?.ai];
+  return values.every((count) => Number.isSafeInteger(count) && count >= 0)
+    ? String(values[0] + values[1])
+    : "N/A";
+}
+
+function renderActivationSummary(report, coverageWarning) {
+  const { baseline, candidate, by_cohort: cohorts } = report;
+  const builtInRate = percentage(baseline.metrics?.[humanFalsePositiveRate]);
+  const trainedRate = percentage(candidate.metrics?.[humanFalsePositiveRate]);
+  byId("training-activation-fpr").textContent = `${builtInRate} → ${trainedRate}`;
+  for (const metric of ["uncertain", "failed"]) {
+    byId(`training-activation-${metric}`).textContent =
+      `${summaryCount(baseline, metric)} → ${summaryCount(candidate, metric)}`;
+  }
+  if (!coverageWarning) {
+    if (!cohorts) coverageWarning = "Known-generator coverage is unavailable in this report.";
+    else if (!(cohorts.known?.baseline?.completed > 0)) {
+      coverageWarning = "The test split has no usable songs labeled as a known generator cohort.";
+    }
+  }
+  setMessage("training-activation-known", coverageWarning);
+}
+
 function renderReport(report, id) {
   byId("training-report-model").textContent = shortModel(id);
   const baseline = report.baseline;
@@ -222,7 +372,10 @@ function renderReport(report, id) {
     ? ` · Analyzed by built-in ${baseline.completed} · Analyzed by trained ${candidate.completed}`
     : "";
   byId("training-report-summary").textContent = first + comparison;
-  setMessage("training-report-warning", (report.warnings || []).filter((warning) => typeof warning === "string").join(" "));
+  const warnings = (report.warnings || []).filter((warning) => typeof warning === "string");
+  const coverageWarning = warnings.find((warning) => knownCohortWarning.test(warning));
+  setMessage("training-report-warning", warnings.filter((warning) => warning !== coverageWarning).join(" "));
+  renderActivationSummary(report, coverageWarning);
   const { comparable, correct_gains: gains, correct_losses: losses } = report.paired_outcomes || {};
   const hasPairedOutcomes = [comparable, gains, losses].every(Number.isInteger);
   setMessage("training-paired-outcomes", hasPairedOutcomes
@@ -255,6 +408,11 @@ function renderReport(report, id) {
   });
   byId("training-limitations").replaceChildren(...notes);
   byId("training-limitations-section").hidden = notes.length === 0;
+  reportSongs = (Array.isArray(report.records) ? report.records : [])
+    .filter((song) => typeof song?.path === "string" && Object.hasOwn(expectedAssessment, song?.label));
+  byId("training-songs").hidden = reportSongs.length === 0;
+  byId("training-song-filter").value = "regressions";
+  updateSongFilter();
   for (const [anchor, file] of [
     ["comparison-json", "comparison.json"], ["comparison-csv", "comparison.csv"],
     ["candidate-onnx", "model.onnx"], ["candidate-metadata", "model.json"],
@@ -290,6 +448,7 @@ async function loadWorkspace() {
     }
     workspace = state;
     byId("dataset-path").textContent = state.dataset_path;
+    void loadDatasetCounts();
     byId("training-workspace").hidden = false;
     byId("training-connection").hidden = true;
     renderActiveModel();
@@ -374,6 +533,15 @@ function activateModel(id) {
 }
 
 byId("training-retry").addEventListener("click", loadWorkspace);
+byId("refresh-dataset").addEventListener("click", loadDatasetCounts);
+byId("training-song-filter").addEventListener("change", updateSongFilter);
+for (const [button, offset] of [["training-song-prev", -1], ["training-song-next", 1]]) {
+  byId(button).addEventListener("click", () => {
+    if (byId(button).disabled) return;
+    songPage += offset;
+    renderSongPage();
+  });
+}
 byId("open-dataset").addEventListener("click", () => void runAction(
   `${api}/open-dataset`,
   () => setMessage("training-feedback", "Dataset folder opened."),

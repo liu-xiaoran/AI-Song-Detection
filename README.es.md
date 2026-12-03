@@ -10,9 +10,22 @@ Detecta indicios de generación por IA en canciones, entrena tu propio detector 
 
 La detección y el entrenamiento de escritorio se ejecutan en la CPU del equipo y funcionan sin conexión tras la instalación. El detector integrado usa un modelo fakeprint con licencia MIT. [lofcz/ai-music-detector](https://github.com/lofcz/ai-music-detector)
 
-## Instalación de escritorio
+## Prueba la detección desde el código fuente
 
-Descarga y descomprime este proyecto y, a continuación, ejecuta el instalador correspondiente a tu equipo:
+Con Python 3.11–3.13 y [uv](https://docs.astral.sh/uv/getting-started/installation/) disponibles, ejecuta estos comandos desde el directorio del proyecto. La primera sincronización requiere conexión a Internet.
+
+```bash
+uv sync --frozen
+uv run --no-sync python -B scripts/demo_detection.py
+```
+
+La demostración genera un WAV sintético de 12 segundos, ejecuta el detector integrado desde la línea de comandos y muestra la evaluación, la puntuación y la suma de comprobación del modelo. El WAV y el informe JSON se crean en un directorio temporal y se eliminan al salir. El resultado verifica que el detector procesa audio sintético.
+
+El comando `launch` desde el código fuente, `serve` en primer plano y Docker solo ofrecen detección. Para entrenar localmente, instala la aplicación de escritorio siguiendo los pasos de abajo.
+
+## Instala la aplicación de escritorio para detectar y entrenar
+
+[Descarga el ZIP del código fuente](https://github.com/liu-xiaoran/AI-Song-Detection/archive/refs/heads/main.zip), descomprímelo y ejecuta el instalador correspondiente a tu equipo.
 
 | Plataforma | Primera instalación |
 | --- | --- |
@@ -25,7 +38,7 @@ Después de instalar, haz doble clic en el acceso **AI Song Detection** del escr
 
 Los clics repetidos vuelven a abrir la instancia existente. Si otra aplicación ocupa el puerto preferido, el lanzador elige uno disponible. Cerrar el navegador no detiene el detector; cuando termines, usa el acceso **Stop AI Song Detection** del escritorio o el comando `stop`.
 
-Para comenzar, abre **Train a model** en la aplicación de escritorio instalada. Si tienes una versión anterior, ejecuta `update` con el comando instalado o ejecuta el instalador del archivo de código fuente más reciente. Detén la aplicación y vuelve a abrirla para cargar la actualización.
+Para comenzar, abre **Train a model** en la aplicación de escritorio instalada. Para actualizar por primera vez desde una versión anterior con entrenamiento, usa el instalador del código fuente actual. Antes de detener la aplicación anterior para actualizarla o ejecutar su comando `update`, espera a que termine el entrenamiento o cancélalo y espera a que se complete la cancelación. [Instrucciones de actualización](docs/operations.md#maintenance-and-offline-installation)
 
 macOS o Windows pueden mostrar una advertencia de origen o seguridad para los scripts descargados que no estén firmados. El instalador no desactiva Gatekeeper, SmartScreen ni las políticas de seguridad de la empresa. Estos instaladores mediante scripts no son paquetes de aplicación firmados para usuarios finales.
 
@@ -96,17 +109,17 @@ El modelo incluido está orientado a los artefactos de **Suno ≤ 5 y Udio ≤ 1
 
 ## Referencia del modelo y coste de ejecución
 
+Algunos decodificadores neuronales de audio usan convoluciones transpuestas para aumentar la frecuencia de muestreo, lo que puede dejar picos estrechos y repetidos en el espectro de frecuencias. El detector promedia el espectro a lo largo del tiempo y resta la línea base espectral local en la banda de 1–8 kHz para obtener una huella de 3.585 valores llamada fakeprint. Una regresión logística puntúa esta huella. El entrenamiento local conserva el extractor de características y actualiza los pesos y el sesgo del clasificador a partir del modelo integrado. [Una explicación de Fourier de los artefactos de la música generada por IA](https://arxiv.org/abs/2506.19108)
+
 El proyecto original [informa de una exactitud del 99.88 %](https://github.com/lofcz/ai-music-detector/tree/6ba389e94a179ac90f3eb134b741ef37baa30434#performance) en su conjunto reservado para pruebas de 17.866 muestras.
 
 La inferencia local en CPU evita las tarifas por solicitud de los servicios de detección. La latencia y el coste real dependen del hardware, la duración de las canciones, la concurrencia y el alojamiento. Consulta el [Plan de evaluación](docs/evaluation.md) para la evaluación con conjuntos de datos y la medición del rendimiento.
 
 ## Desarrollo
 
-El desarrollo requiere Python 3.11–3.13, [uv](https://docs.astral.sh/uv/getting-started/installation/) y FFmpeg/ffprobe en el PATH. El instalador de escritorio prepara su propio entorno.
+Prepara el entorno de código fuente con el comando de sincronización anterior. Para el desarrollo, añade FFmpeg y ffprobe al PATH y usa Node.js 24 para las pruebas de lógica del navegador.
 
 ```bash
-uv sync --frozen
-uv run ai-song-detection launch
 uv run pytest
 uv run ruff check .
 node --test tests/browser/connection.test.cjs

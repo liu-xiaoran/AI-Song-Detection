@@ -9,7 +9,8 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, JSONResponse
 
-from .training_worker import TrainingBusyError, TrainingWorker, completed_artifact
+from .training_store import completed_artifact
+from .training_worker import TrainingBusyError, TrainingWorker
 
 router = APIRouter(include_in_schema=False)
 STATIC_DIR = Path(__file__).parent / "static"
@@ -68,6 +69,18 @@ async def training_status(request: Request):
         },
         headers=NO_CACHE,
     )
+
+
+@router.get(PREFIX + "/dataset")
+async def training_dataset(request: Request):
+    worker = _desktop_worker(request)
+    try:
+        counts = await run_in_threadpool(worker.dataset_counts)
+    except (OSError, ValueError) as exc:
+        raise _error(
+            422, "training_dataset_unavailable", "Could not inspect the local dataset folders."
+        ) from exc
+    return JSONResponse({"counts": counts}, headers=NO_CACHE)
 
 
 @router.post(PREFIX + "/open-dataset")

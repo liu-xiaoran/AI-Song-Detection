@@ -52,6 +52,8 @@ uv run ai-song-detection detect song.mp3 another-song.wav --json
 
 `launch` prefers port 8000 but prints the actual selected address. Add `--strict-port` to require exactly the requested port; this also rejects reusing an instance on a different port. `status --url` prints only a ready managed URL and otherwise exits 1. `status` reports a running, identity-verified managed instance, its address, version, PID, and log path. The default startup timeout is 45 seconds. `stop` requests graceful shutdown and waits up to 90 seconds by default; it does not terminate another application based on an old PID file. JSON output never contains the private control token.
 
+For a ready instance, `status --json` reports the active `model` and the `model_warning` from verified service health. The warning is `null` when there is no warning. Legacy servers may omit both fields.
+
 Private instance state is protected by a per-user file lock. The service identity includes application, instance, and version fields. Start and stop operations use localhost directly, independently of HTTP proxy environment settings. Browser-originated stop requests are denied; the command uses a private instance token.
 
 The service log is `state/service.log` under the application root. Windows desktop startup requests and failures are also recorded in `state/desktop.log`. A log over 5 MiB is moved to `service.log.1` at the next start. If launch fails, inspect the printed log path. A missing decoder should be repaired through the installer. A startup error does not justify terminating the program occupying the preferred port.
@@ -62,7 +64,7 @@ For an existing virtual environment without uv, run `pip install -e .` and then 
 
 For Docker, run `docker compose up --build`; Compose binds the host port to `127.0.0.1:8000`. Container lifecycle is managed with Docker, separately from the desktop launcher's state.
 
-The model is bundled and checksum-verified at startup. An invalid or missing model prevents startup. CPU inference uses one ONNX Runtime thread and needs no external detection service. Package installation and image builds need network access; inference does not.
+The built-in model ships with the application and its checksum is verified at startup. An invalid or missing built-in model prevents startup. An unavailable selected custom model falls back to the built-in model with a warning. CPU inference uses one ONNX Runtime thread. Package installation and image builds need network access. Inference runs offline.
 
 ## Batch detection and reports
 
@@ -95,11 +97,13 @@ ai-song-detection uninstall --apply
 ai-song-detection shell-setup --directory "$HOME/.local/bin"
 ```
 
-`doctor` checks the interpreter, model checksum/load, FFmpeg/ffprobe executables, installation boundaries, and managed status. A stopped service is an available status, not itself a missing dependency. `logs` reads the service log; Ctrl+C ends follow mode. Diagnostics include health facts with private directory prefixes removed, and omit raw logs, environment variables, audio, reports, and private control state. Review the ZIP before sharing.
+`doctor` checks the interpreter, built-in model checksum and load, FFmpeg/ffprobe executables, installation boundaries, and managed service status. In `doctor --json`, the `model` check's `detail.scope` is `"built-in"`. For a ready managed instance, the `service` check's `detail` contains the verified `status` output, including `model` and `model_warning` when the server provides them. A stopped service can pass the service check. `logs` reads the service log. Ctrl+C ends follow mode. Diagnostics include health facts with private directory prefixes removed and omit raw logs, environment variables, audio, reports, and private control state. Review the ZIP before sharing.
 
 `update` reads the main-branch commit of this project's own GitHub repository, then downloads that exact SHA over HTTPS. It uses the same locked installer, candidate checks, rollback behavior, and component checksum checks. This is a commit-pinned source update, not a signed release channel. A local `--source` supports a reviewed source tree. Changed bootstrap versions may require downloading the source and running Install again.
 
-Stop and relaunch the managed service after updating to load the new installed code. The desktop version supports [local training and comparison](training.md). Its workspace is a sibling of the install directory and is preserved by update, cleanup, and uninstall. Offline bundles carry training dependencies. Back up your training workspace separately to preserve its songs and runs.
+The installer defers the release switch while a training run is queued, running, or cancelling. Wait for the run to finish or cancel it on the Training page and wait for cancellation to complete, then retry. For the first upgrade from an older training build, use the current source installer. If it asks you to stop an older service, confirm that Training is idle and use the desktop stop entry before retrying. Finish or cancel training before running the older build's installed `update` command.
+
+The desktop version supports [local training and comparison](training.md). Its workspace is a sibling of the install directory and is preserved by update, cleanup, and uninstall. Offline bundles carry training dependencies. Back up your training workspace separately to preserve its songs and runs.
 
 `cleanup` lists paths and reclaimable bytes. Current, executing, and identified active releases are protected. An unidentified or legacy active service conservatively protects all releases. `--cache` also removes downloaded archives and package caches. Create and test an offline bundle before clearing these caches. After clearing them, offline reinstall capability requires repopulating the complete caches online and testing a restore; creating another bundle alone does not restore missing dependencies. `uninstall --apply` first requests authenticated shutdown, removes owned application directories and unchanged registered shortcuts, and preserves unknown top-level files. Windows runtime deletion is deferred until the CLI exits and reports a result-file path. These operations never kill a process merely because its PID was saved in old state.
 
@@ -136,10 +140,12 @@ Successful requests return HTTP 200 with these fields:
 | `analyzed_duration_seconds` | Duration actually analyzed, capped at 300 seconds. |
 | `truncated` | Whether any original audio was omitted, before or after the selected interval. |
 | `processing_time_ms` | Hash, decode, preprocess, and inference elapsed time; excludes HTTP upload and response transfer. |
-| `model` | `name`, `version`, `sha256`, and `upstream_commit`. A self-trained model adds `source: "custom"` and `model_id`. |
+| `model` | `name`, `version`, `sha256`, and `upstream_commit` for the model used. A self-trained model also includes `source: "custom"` and `model_id`. Its `upstream_commit` identifies the built-in base model. |
 | `warnings` | Analysis notices, score interpretation, and selected-window coverage. |
 
 Scores below 0.4 produce `likely_human_created`; scores above 0.6 produce `likely_ai_generated`; both endpoints and the values between them produce `uncertain`.
+
+The built-in model targets known Suno ≤ 5 and Udio ≤ 1.5 artifacts. For a self-trained model, use its held-out comparison report to see which recordings and generator versions it was evaluated on.
 
 For queueing and cancellation use:
 
@@ -149,11 +155,13 @@ curl http://127.0.0.1:8000/api/v1/jobs/JOB_ID
 curl -X POST http://127.0.0.1:8000/api/v1/jobs/JOB_ID/cancel
 ```
 
-Upload returns 202 with `id`, `status`, `stage`, `created_at`, `updated_at`, `result`, and `error`. Polling and cancel return the same structure with no-store headers. Status is `queued`, `running`, `cancelling`, `completed`, `failed`, or `cancelled`. Stages are `queued`, `hashing`, `decoding`, `preprocessing`, `inference`, and `complete`; stage is not a percentage. Completed jobs contain the result contract above; failures contain `error: {code,message}`. Cancellation is idempotent; only terminal `cancelled` confirms the worker has ended. Unknown/expired IDs return 404 `job_not_found`. Reports are memory-only, retained for one hour and at most 100 terminal jobs; restart loses them. Audio is removed when a job ends. A temporary-file cleanup failure is reported as `cleanup_failed`; admission pauses while cleanup is retried, rather than losing the worker or accumulating more uploads.
+Upload returns 202 with `id`, `status`, `stage`, `created_at`, `updated_at`, `result`, and `error`. Polling and cancel return the same structure with no-store headers. `queued`, `running`, and `cancelling` are in progress. `completed`, `failed`, and `cancelled` are terminal. Stages identify the current operation and can be `queued`, `hashing`, `decoding`, `preprocessing`, `inference`, or `complete`. Completed jobs contain the result contract above. Failures contain `error: {code, message}`. Cancellation requests are idempotent. Keep polling while the job is `cancelling`. Only `cancelled` confirms cancellation. Unknown or expired IDs return 404 `job_not_found`. Reports live in memory for one hour, up to 100 terminal jobs, and are cleared on restart. Audio is removed when a job ends. A temporary-file cleanup failure is reported as `cleanup_failed`. Admission pauses while cleanup is retried.
 
-`GET /health` returns `app_id`, `instance_id`, `pid`, `status`, application `version`, `model_loaded`, `ffmpeg_available`, `training_available`, active `model` metadata, and `model_warning` when fallback occurs, with a no-store cache header. `app_id` is `ai-song-detection`. Every service startup has a fresh instance ID so clients can distinguish a restart after an ambiguous network failure. HTTP 200 means the detector and both FFmpeg executables are available. HTTP 503 reports `degraded` if a required capability is missing. `GET /docs` provides interactive documentation and `GET /openapi.json` exposes the schema.
+`GET /health` returns `app_id`, `instance_id`, `pid`, `status`, application `version`, `model_loaded`, and `ffmpeg_available` with a no-store cache header. `app_id` is `ai-song-detection`. Every service startup has a fresh `instance_id`. HTTP 200 means the detector and both FFmpeg executables are available. HTTP 503 reports `degraded` if a required capability is missing.
 
-The managed desktop service and installed command wrapper use the model selected in **Train a model**. The HTTP service fixes the model when it accepts a detection request or queued job. Foreground `serve` uses the bundled detector.
+The health response also identifies the active `model`. `model_warning` explains fallback to the built-in model and is `null` when there is no warning. `training_available` indicates whether the managed desktop training interface is enabled. The installer uses `update_stop_supported` to detect compatibility with its guarded shutdown flow. `GET /docs` provides interactive documentation and `GET /openapi.json` exposes the schema.
+
+The managed desktop service and installed command wrapper use the model selected in **Train a model**. Foreground `serve` uses the built-in model. The HTTP service pins the model when it accepts a detection request or queued job. A switch applies to newly accepted work. Use the result's `model` to identify what ran for a particular request.
 
 The main page polls readiness every five seconds while visible, and checks again before submitting audio. Connection loss disables analysis and presents `Retry connection`; selected files remain available after reconnecting. A request failure does not leave a previous result displayed as the new result.
 
