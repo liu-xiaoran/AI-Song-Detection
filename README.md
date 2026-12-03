@@ -8,22 +8,15 @@ Screen songs for signs of AI generation on your own machine. On macOS and Window
 
 Detect with the web interface, HTTP API, or command line. Detection and desktop training run on the host CPU and work offline after installation.
 
-## Screenshots and example results
+## AI song detection demo
 
-The screens below show a local demo with synthetic audio. Both models were evaluated on the same 16 held-out clips, with 8 clips assigned each label for the demo.
+**Local detection.** The built-in detector flagged **COW BOP** as **Likely AI-generated** after analyzing the full 32.7-second Suno track. The model scored it **0.999876**, displayed as **1.000** after rounding. [COW BOP, generated with Suno by Two Scuffed](https://commons.wikimedia.org/wiki/File:Two_Scuffed_-_COW_BOP_%28Suno_AI%29.oga)
 
-![Detection page showing the trained model's score and analyzed interval for a synthetic clip](docs/images/detection-result.png)
+**Upstream benchmark.** The bundled model's upstream project reports **99.88% binary classification accuracy** on 17,866 held-out samples, including 12,125 AI-generated and 5,741 human recordings. [Upstream evaluation](https://github.com/lofcz/ai-music-detector/tree/6ba389e94a179ac90f3eb134b741ef37baa30434#performance)
 
-| On the synthetic test set | Built-in model | Locally trained model |
-| --- | ---: | ---: |
-| AI-labeled clips flagged | 0/8 (0%) | 6/8 (75%) |
-| Human-labeled clips falsely flagged | 0/8 (0%) | 4/8 (50%) |
-| Uncertain decisions | 0/16 | 2/16 |
-| Correct decisions across all test clips | 8/16 (50%) | 9/16 (56.3%) |
+![Local detection page showing a Likely AI-generated result for COW BOP, with the model score and full analyzed interval](docs/images/detection-result.png)
 
-In this demo, the trained model flagged six more AI-labeled clips and produced four more false positives. The figures describe these synthetic clips only.
-
-![Training comparison page with built-in and trained metrics and a small-test-set warning](docs/images/model-comparison.png)
+To try the same track, download the original Ogg file from the sample page above, save it as `COW BOP.ogg`, and add it to the local detector.
 
 ## Install the desktop app for detection and training
 
@@ -104,7 +97,7 @@ The built-in model targets artifacts from **Suno ≤ 5 and Udio ≤ 1.5**. Evalu
 
 Upsampling with transposed convolutions can leave repeating peaks in the frequency spectrum. The detector subtracts the local spectral baseline to isolate those peaks in the 1–8 kHz band and produce a 3,585-value fingerprint called a *fakeprint*. Logistic regression scores that fingerprint. Local training reuses the feature extractor and adjusts the weights and bias of the built-in classifier. [A Fourier Explanation of AI-music Artifacts](https://arxiv.org/abs/2506.19108)
 
-The upstream project's [99.88% binary classification accuracy](https://github.com/lofcz/ai-music-detector/tree/6ba389e94a179ac90f3eb134b741ef37baa30434#performance) was measured on its own 17,866 held-out samples. The app's three-way decision policy is documented above. See the [evaluation plan](docs/evaluation.md) for dataset design, performance measurement, and CPU runtime cost.
+The app's three-way decision policy is documented above. See the [evaluation plan](docs/evaluation.md) for dataset design, performance measurement, and CPU runtime cost.
 
 ## Development
 

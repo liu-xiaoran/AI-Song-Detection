@@ -8,22 +8,15 @@ Analiza canciones en tu propio equipo para detectar indicios de generación por 
 
 Usa la interfaz web, la API HTTP o la línea de comandos para detectar. La detección y el entrenamiento en la aplicación de escritorio se ejecutan en la CPU del equipo y funcionan sin conexión después de la instalación.
 
-## Capturas de pantalla y resultados de ejemplo
+## Demostración de detección de canciones generadas por IA
 
-Las siguientes capturas muestran una demostración local con audio sintético. Ambos modelos se evaluaron con los mismos 16 fragmentos reservados para pruebas. En la demostración se asignaron 8 fragmentos a cada etiqueta.
+**Detección local.** El detector integrado clasificó **COW BOP** como **Likely AI-generated** tras analizar la pista completa de Suno, de 32.7 segundos. El modelo le asignó una puntuación de **0.999876**, que se muestra como **1.000** tras el redondeo. [COW BOP, generada con Suno por Two Scuffed](https://commons.wikimedia.org/wiki/File:Two_Scuffed_-_COW_BOP_%28Suno_AI%29.oga)
 
-![Página de detección con la puntuación del modelo entrenado y el intervalo analizado de un fragmento sintético](docs/images/detection-result.png)
+**Evaluación del proyecto original.** El proyecto que desarrolló el modelo integrado informa de una **exactitud del 99.88 % en clasificación binaria** sobre 17.866 muestras reservadas para pruebas, entre ellas 12.125 grabaciones generadas por IA y 5.741 grabaciones humanas. [Evaluación del proyecto original](https://github.com/lofcz/ai-music-detector/tree/6ba389e94a179ac90f3eb134b741ef37baa30434#performance)
 
-| En el conjunto de prueba sintético | Modelo integrado | Modelo entrenado localmente |
-| --- | ---: | ---: |
-| Fragmentos etiquetados como IA detectados | 0/8 (0 %) | 6/8 (75 %) |
-| Fragmentos etiquetados como humanos señalados erróneamente como IA | 0/8 (0 %) | 4/8 (50 %) |
-| Decisiones inciertas | 0/16 | 2/16 |
-| Decisiones correctas sobre todos los fragmentos de prueba | 8/16 (50 %) | 9/16 (56.3 %) |
+![Página de detección local que muestra el resultado Likely AI-generated para COW BOP, la puntuación del modelo y el intervalo completo analizado](docs/images/detection-result.png)
 
-En esta demostración, el modelo entrenado detectó seis fragmentos más etiquetados como IA y produjo cuatro falsos positivos más. Las cifras solo describen estos fragmentos sintéticos.
-
-![Página de comparación con las métricas de los modelos integrado y entrenado y un aviso sobre el tamaño reducido del conjunto de prueba](docs/images/model-comparison.png)
+Para probar la misma pista, descarga el archivo Ogg original desde la página de la muestra enlazada arriba, guárdalo como `COW BOP.ogg` y añádelo al detector local.
 
 ## Instala la aplicación de escritorio para detectar y entrenar
 
@@ -104,7 +97,7 @@ El modelo integrado está orientado a los artefactos de **Suno ≤ 5 y Udio ≤ 
 
 El aumento de la frecuencia de muestreo mediante convoluciones transpuestas puede dejar picos repetidos en el espectro de frecuencias. El detector resta la línea base espectral local para aislar esos picos en la banda de 1–8 kHz y obtener una huella de 3.585 valores llamada *fakeprint*. Una regresión logística asigna una puntuación a esa huella. El entrenamiento local reutiliza el extractor de características y ajusta los pesos y el sesgo del clasificador integrado. [Una explicación de Fourier de los artefactos de la música generada por IA](https://arxiv.org/abs/2506.19108)
 
-El proyecto original obtuvo una [exactitud del 99.88 % en clasificación binaria](https://github.com/lofcz/ai-music-detector/tree/6ba389e94a179ac90f3eb134b741ef37baa30434#performance) sobre su propio conjunto de 17.866 muestras reservadas para pruebas. La política de decisión de la aplicación, con tres resultados, se describe arriba. Consulta el [plan de evaluación](docs/evaluation.md) para conocer el diseño de conjuntos de datos, la medición del rendimiento y el coste de ejecución en CPU.
+La política de decisión de la aplicación, con tres resultados, se describe arriba. Consulta el [plan de evaluación](docs/evaluation.md) para conocer el diseño de conjuntos de datos, la medición del rendimiento y el coste de ejecución en CPU.
 
 ## Desarrollo
 
