@@ -1,91 +1,84 @@
 # AI Song Detection
 
-Detecta indicios de generación por IA en canciones, entrena tu propio detector localmente con audio etiquetado y compáralo con el modelo integrado usando las mismas canciones de prueba.
+Analiza canciones en tu propio equipo para detectar indicios de generación por IA. En macOS y Windows, usa canciones etiquetadas para adaptar el detector integrado, compara ambos modelos con las mismas canciones reservadas para pruebas y decide si quieres activar el modelo candidato.
+
+[Instala la aplicación de escritorio para detectar y entrenar](#instala-la-aplicación-de-escritorio-para-detectar-y-entrenar) · [Prueba la detección desde el código fuente](#prueba-la-detección-desde-el-código-fuente)
 
 [English](README.md) | [简体中文](README.zh-CN.md) | [日本語](README.ja.md) | [Español](README.es.md)
 
-- **Detecta canciones generadas por IA.** Analiza canciones individuales o lotes con el modelo ONNX integrado desde la interfaz web, la API HTTP o la línea de comandos.
-- **Entrena con tus propias canciones.** En la aplicación de escritorio para macOS o Windows, coloca las canciones etiquetadas como humanas o generadas por IA en carpetas separadas de entrenamiento y prueba. Pulsa **Start training** para entrenar y exportar un modelo candidato en formato ONNX.
-- **Compara y cambia de modelo.** Compara las tasas de detección de IA y de falsos positivos en canciones humanas usando el mismo conjunto reservado para pruebas. Exporta los resultados por canción en JSON o CSV y elige si quieres activar el modelo candidato o restaurar el integrado. [Guía de entrenamiento local](docs/training.md)
+Usa la interfaz web, la API HTTP o la línea de comandos para detectar. La detección y el entrenamiento en la aplicación de escritorio se ejecutan en la CPU del equipo y funcionan sin conexión después de la instalación.
 
-La detección y el entrenamiento de escritorio se ejecutan en la CPU del equipo y funcionan sin conexión tras la instalación. El detector integrado usa un modelo fakeprint con licencia MIT. [lofcz/ai-music-detector](https://github.com/lofcz/ai-music-detector)
+## Capturas de pantalla y resultados de ejemplo
+
+Las siguientes capturas muestran una demostración local con audio sintético. Ambos modelos se evaluaron con los mismos 16 fragmentos reservados para pruebas. En la demostración se asignaron 8 fragmentos a cada etiqueta.
+
+![Página de detección con la puntuación del modelo entrenado y el intervalo analizado de un fragmento sintético](docs/images/detection-result.png)
+
+| En el conjunto de prueba sintético | Modelo integrado | Modelo entrenado localmente |
+| --- | ---: | ---: |
+| Fragmentos etiquetados como IA detectados | 0/8 (0 %) | 6/8 (75 %) |
+| Fragmentos etiquetados como humanos señalados erróneamente como IA | 0/8 (0 %) | 4/8 (50 %) |
+| Decisiones inciertas | 0/16 | 2/16 |
+| Decisiones correctas sobre todos los fragmentos de prueba | 8/16 (50 %) | 9/16 (56.3 %) |
+
+En esta demostración, el modelo entrenado detectó seis fragmentos más etiquetados como IA y produjo cuatro falsos positivos más. Las cifras solo describen estos fragmentos sintéticos.
+
+![Página de comparación con las métricas de los modelos integrado y entrenado y un aviso sobre el tamaño reducido del conjunto de prueba](docs/images/model-comparison.png)
+
+## Instala la aplicación de escritorio para detectar y entrenar
+
+[Descarga el ZIP del código fuente](https://github.com/liu-xiaoran/AI-Song-Detection/archive/refs/heads/main.zip), descomprímelo y haz doble clic en el instalador correspondiente a tu equipo.
+
+| Plataforma | Primera instalación |
+| --- | --- |
+| macOS 13 o posterior, Apple Silicon o Intel | `Install.command` |
+| Windows 10/11, x64 | `Install.cmd` |
+
+La primera instalación requiere acceso a Internet. El instalador prepara un entorno de ejecución privado y abre la aplicación en el navegador. Para volver a abrirla, usa el acceso **AI Song Detection** del escritorio.
+
+- **Analiza canciones.** Añade uno o más archivos de audio y selecciona **Start queue**. Consulta cada resultado o exporta los informes en JSON o CSV.
+- **Entrena y compara.** Selecciona **Train a model** y después **Open dataset folder**. Coloca las canciones etiquetadas como humanas o generadas por IA en carpetas separadas de entrenamiento y prueba. Luego selecciona **Start training**. Revisa la detección de IA, los falsos positivos entre canciones humanas, los casos inciertos y los resultados por canción antes de decidir si quieres usar el modelo candidato. Al completarse el entrenamiento se exportan un modelo ONNX e informes comparativos en JSON y CSV. Puedes restaurar el modelo integrado desde la misma página. [Guía de entrenamiento local](docs/training.md)
+
+Usa el acceso **Stop AI Song Detection** del escritorio para detener el servicio en segundo plano. Si vas a actualizar por primera vez desde una versión anterior con entrenamiento, usa el instalador del código fuente actual. Antes de detener el servicio anterior o ejecutar su programa de actualización, espera a que termine cualquier entrenamiento en curso o cancélalo y espera a que se complete la cancelación. [Instalación, actualizaciones y resolución de problemas](docs/operations.md)
 
 ## Prueba la detección desde el código fuente
 
-Con Python 3.11–3.13 y [uv](https://docs.astral.sh/uv/getting-started/installation/) disponibles, ejecuta estos comandos desde el directorio del proyecto. La primera sincronización requiere conexión a Internet.
+Usa Python 3.11–3.13 y [uv](https://docs.astral.sh/uv/getting-started/installation/) desde el directorio del proyecto. La primera sincronización requiere acceso a Internet.
 
 ```bash
 uv sync --frozen
 uv run --no-sync python -B scripts/demo_detection.py
 ```
 
-La demostración genera un WAV sintético de 12 segundos, ejecuta el detector integrado desde la línea de comandos y muestra la evaluación, la puntuación y la suma de comprobación del modelo. El WAV y el informe JSON se crean en un directorio temporal y se eliminan al salir. El resultado verifica que el detector procesa audio sintético.
+La demostración genera un archivo WAV sintético de 12 segundos, ejecuta el detector integrado y muestra la evaluación, la puntuación y la suma de comprobación del modelo. Sirve para comprobar que la detección funciona. Para entrenar localmente, usa la aplicación de escritorio.
 
-El comando `launch` desde el código fuente, `serve` en primer plano y Docker solo ofrecen detección. Para entrenar localmente, instala la aplicación de escritorio siguiendo los pasos de abajo.
-
-## Instala la aplicación de escritorio para detectar y entrenar
-
-[Descarga el ZIP del código fuente](https://github.com/liu-xiaoran/AI-Song-Detection/archive/refs/heads/main.zip), descomprímelo y ejecuta el instalador correspondiente a tu equipo.
-
-| Plataforma | Primera instalación |
-| --- | --- |
-| macOS 13 o posterior, Apple Silicon o Intel | Haz doble clic en `Install.command`. |
-| Windows 10/11, x64 | Haz doble clic en `Install.cmd`. |
-
-El instalador prepara una instalación privada de Python, FFmpeg/ffprobe y las dependencias de la aplicación, crea accesos de inicio y parada en el escritorio y abre la aplicación. En Windows también prepara un entorno de ejecución privado de Microsoft Visual C++ para ONNX Runtime. Usa `--no-launch` para instalar sin abrir el navegador. No requiere una instalación previa de Python, Git, Homebrew ni permisos de administrador, y no modifica el PATH global. La primera instalación requiere conexión a Internet. Las descargas de uv, FFmpeg y el entorno de ejecución de C++ para Windows utilizan versiones fijas y se verifican mediante sumas de comprobación; consulta las [dependencias del instalador](install/README.md).
-
-Después de instalar, haz doble clic en el acceso **AI Song Detection** del escritorio. El lanzador inicia el servicio local, espera a que el modelo y el decodificador estén listos y abre el navegador predeterminado. Selecciona o arrastra varios archivos de audio y pulsa **Start queue**. Los archivos se procesan de uno en uno; cada elemento muestra el progreso de la carga, la fase de procesamiento y el estado de cancelación. Antes de añadir archivos, elige un punto de inicio y un intervalo de 10–300 segundos. Puedes volver a consultar los resultados de la sesión, copiarlos o descargarlos en JSON/CSV. Los inicios posteriores y la detección funcionan sin conexión. La copia instalada es independiente de la carpeta del código fuente descomprimido.
-
-Los clics repetidos vuelven a abrir la instancia existente. Si otra aplicación ocupa el puerto preferido, el lanzador elige uno disponible. Cerrar el navegador no detiene el detector; cuando termines, usa el acceso **Stop AI Song Detection** del escritorio o el comando `stop`.
-
-Para comenzar, abre **Train a model** en la aplicación de escritorio instalada. Para actualizar por primera vez desde una versión anterior con entrenamiento, usa el instalador del código fuente actual. Antes de detener la aplicación anterior para actualizarla o ejecutar su comando `update`, espera a que termine el entrenamiento o cancélalo y espera a que se complete la cancelación. [Instrucciones de actualización](docs/operations.md#maintenance-and-offline-installation)
-
-macOS o Windows pueden mostrar una advertencia de origen o seguridad para los scripts descargados que no estén firmados. El instalador no desactiva Gatekeeper, SmartScreen ni las políticas de seguridad de la empresa. Estos instaladores mediante scripts no son paquetes de aplicación firmados para usuarios finales.
-
-Consulta [Operaciones](docs/operations.md) para conocer las rutas de instalación, el inicio desde la línea de comandos, los registros y la resolución de problemas. Las pruebas de verificación por plataforma se documentan por separado en [Verificación](docs/verification.md).
+## Usa la línea de comandos, la API HTTP o Docker
 
 ### Línea de comandos
 
-El instalador muestra la ruta de su script de acceso a los comandos. Por ejemplo, puedes iniciar la copia instalada con:
+Tras sincronizar el entorno del proyecto, sustituye `song.wav` por un archivo de audio local. Instala FFmpeg y ffprobe para trabajar con formatos que requieran el decodificador externo.
 
 ```bash
-# macOS
-"$HOME/Library/Application Support/AI Song Detection/bin/ai-song-detection" launch
+uv run ai-song-detection detect song.wav --json
 ```
 
-```powershell
-# Windows PowerShell
-& "$env:LOCALAPPDATA\AI Song Detection\bin\ai-song-detection.cmd" launch
-```
-
-El mismo script acepta comandos de detección, diagnóstico, mantenimiento y creación de paquetes de instalación sin conexión. Desde una copia del repositorio para desarrollo, usa:
-
-```bash
-uv run ai-song-detection launch
-uv run ai-song-detection status
-uv run ai-song-detection stop
-uv run ai-song-detection detect song.mp3
-uv run ai-song-detection detect song.mp3 another-song.flac --json
-uv run ai-song-detection detect ./songs --recursive --start 30 --duration 60 --output reports.csv
-uv run ai-song-detection doctor --json
-uv run ai-song-detection logs --lines 100
-uv run ai-song-detection status --url
-uv run ai-song-detection launch --port 8001 --strict-port
-uv run ai-song-detection evaluate labeled-songs.csv --output evaluation.json
-```
-
-`launch` gestiona una instancia en segundo plano y abre el navegador predeterminado. `serve` sigue disponible para ejecutarla en primer plano y detenerla con Ctrl+C. La opción `--no-browser` del lanzador resulta útil para las comprobaciones automatizadas. El modo JSON de detección escribe un objeto JSON por archivo de entrada y termina con el código de salida 1 si falla algún archivo.
-
-En una copia de escritorio instalada, `update` prepara y comprueba una nueva versión antes de cambiar a ella. `cleanup --keep 2` y `uninstall` muestran una vista previa de sus cambios; añade `--apply` para ejecutarlos. Detén el servicio antes de limpiar versiones antiguas. Usa `shell-setup --directory "$HOME/.local/bin"` para crear un comando corto en el directorio que elijas; si es necesario, añade ese directorio al PATH de tu shell. Consulta [mantenimiento e instalación sin conexión](docs/operations.md#maintenance-and-offline-installation).
+Para analizar carpetas, exportar informes o usar el script de comandos de la aplicación instalada, consulta la [guía de la línea de comandos](docs/operations.md#command-line-lifecycle-and-development) y los [ejemplos de detección por lotes](docs/operations.md#batch-detection-and-reports).
 
 ### API HTTP
 
+Con FFmpeg y ffprobe en el PATH, ejecuta el servicio desde el código fuente en primer plano.
+
 ```bash
-curl -F 'file=@song.mp3' http://127.0.0.1:8000/api/v1/detect
-curl http://127.0.0.1:8000/health
+uv run ai-song-detection serve --host 127.0.0.1 --port 8001
 ```
 
-Usa la dirección que muestre `launch` o `status`; sustituye el puerto `8000` de estos ejemplos si se ha seleccionado otro. La documentación interactiva de la API está disponible en `/docs` en esa dirección. Consulta [Operaciones](docs/operations.md) para conocer los campos de respuesta, los límites y los errores.
+En otra terminal, envía un archivo de audio local. En Windows PowerShell, usa `curl.exe`.
+
+```bash
+curl -f -F 'file=@song.wav' http://127.0.0.1:8001/api/v1/detect
+```
+
+Abre la [documentación interactiva de la API](http://127.0.0.1:8001/docs) en el servicio en ejecución. Pulsa Ctrl+C en la terminal del servidor para detenerlo. Si el puerto 8001 está ocupado, elige un puerto libre y úsalo en ambos comandos y en la URL de la documentación. Consulta el [contrato HTTP](docs/operations.md#http-contract) para conocer las rutas, los límites y los errores.
 
 ### Docker
 
@@ -93,31 +86,29 @@ Usa la dirección que muestre `launch` o `status`; sustituye el puerto `8000` de
 docker compose up --build
 ```
 
-Abre [http://127.0.0.1:8000](http://127.0.0.1:8000). La imagen incluye Python, FFmpeg, las dependencias y el modelo. Compose vincula el puerto del host a localhost y ejecuta un contenedor sin privilegios de root, con un sistema de archivos raíz de solo lectura y almacenamiento temporal. La compilación de la imagen requiere acceso a la red; la inferencia no.
+Abre [http://127.0.0.1:8000](http://127.0.0.1:8000). La imagen incluye el entorno de ejecución, el decodificador y el modelo integrado. Para construirla se necesita acceso a Internet. La inferencia funciona sin conexión.
 
 ## Resultados y límites
 
-- `likely_ai_generated`: puntuación de IA superior a 0.6.
-- `likely_human_created`: puntuación de IA inferior a 0.4.
-- `uncertain`: puntuación de IA entre 0.4 y 0.6, ambos incluidos.
+El detector devuelve una puntuación de 0 a 1 sin calibrar y asigna una de tres evaluaciones.
 
-La puntuación de IA es la salida del modelo que utiliza la política de decisión anterior. Los informes incluyen la puntuación, la evaluación, el intervalo analizado y los detalles del modelo.
+- `likely_ai_generated` para puntuaciones superiores a 0.6.
+- `likely_human_created` para puntuaciones inferiores a 0.4.
+- `uncertain` para puntuaciones entre 0.4 y 0.6, ambos incluidos.
 
-La interfaz web admite una cola de varios archivos; cada carga a la API acepta un archivo de hasta **100 MiB**, con al menos **10 segundos** de audio. Las extensiones admitidas son MP3, WAV, FLAC, M4A, AAC, OGG, Opus, AIFF/AIF y WMA, según la compatibilidad del decodificador. El audio debe ser mono o estéreo y tener una frecuencia de muestreo de 16–96 kHz. El análisis utiliza por defecto los **primeros 300 segundos**, con la opción de indicar un punto de inicio y una duración de 10–300 segundos. Los informes indican el intervalo realmente analizado y si se omitió parte del audio. Solo se ejecuta un análisis a la vez. La API de trabajos admite hasta nueve trabajos pendientes: uno en ejecución y ocho en espera o en proceso de carga; el endpoint síncrono devuelve 429 mientras está ocupado.
+Por defecto, el análisis abarca los primeros 300 segundos. Puedes elegir un punto de inicio y un intervalo de 10–300 segundos. Los informes incluyen el intervalo analizado, la puntuación, la evaluación y la identidad del modelo. Cada carga HTTP admite un archivo de hasta 100 MiB. El audio debe durar al menos 10 segundos, ser mono o estéreo y tener una frecuencia de muestreo de 16–96 kHz. [Formatos admitidos y límites de recursos](docs/operations.md#input-and-resource-limits)
 
-El modelo incluido está orientado a los artefactos de **Suno ≤ 5 y Udio ≤ 1.5**. La autoría, la titularidad de los derechos de autor y el historial de producción requieren sus propios registros de respaldo.
+El modelo integrado está orientado a los artefactos de **Suno ≤ 5 y Udio ≤ 1.5**. Evalúa por separado los generadores más recientes y las canciones de producción mixta con audio etiquetado y representativo. Usa el resultado como evaluación preliminar. La autoría, la titularidad de los derechos de autor y el historial de producción requieren documentación de respaldo. [Alcance del producto](docs/product-scope.md)
 
 ## Referencia del modelo y coste de ejecución
 
-Algunos decodificadores neuronales de audio usan convoluciones transpuestas para aumentar la frecuencia de muestreo, lo que puede dejar picos estrechos y repetidos en el espectro de frecuencias. El detector promedia el espectro a lo largo del tiempo y resta la línea base espectral local en la banda de 1–8 kHz para obtener una huella de 3.585 valores llamada fakeprint. Una regresión logística puntúa esta huella. El entrenamiento local conserva el extractor de características y actualiza los pesos y el sesgo del clasificador a partir del modelo integrado. [Una explicación de Fourier de los artefactos de la música generada por IA](https://arxiv.org/abs/2506.19108)
+El aumento de la frecuencia de muestreo mediante convoluciones transpuestas puede dejar picos repetidos en el espectro de frecuencias. El detector resta la línea base espectral local para aislar esos picos en la banda de 1–8 kHz y obtener una huella de 3.585 valores llamada *fakeprint*. Una regresión logística asigna una puntuación a esa huella. El entrenamiento local reutiliza el extractor de características y ajusta los pesos y el sesgo del clasificador integrado. [Una explicación de Fourier de los artefactos de la música generada por IA](https://arxiv.org/abs/2506.19108)
 
-El proyecto original [informa de una exactitud del 99.88 %](https://github.com/lofcz/ai-music-detector/tree/6ba389e94a179ac90f3eb134b741ef37baa30434#performance) en su conjunto reservado para pruebas de 17.866 muestras.
-
-La inferencia local en CPU evita las tarifas por solicitud de los servicios de detección. La latencia y el coste real dependen del hardware, la duración de las canciones, la concurrencia y el alojamiento. Consulta el [Plan de evaluación](docs/evaluation.md) para la evaluación con conjuntos de datos y la medición del rendimiento.
+El proyecto original obtuvo una [exactitud del 99.88 % en clasificación binaria](https://github.com/lofcz/ai-music-detector/tree/6ba389e94a179ac90f3eb134b741ef37baa30434#performance) sobre su propio conjunto de 17.866 muestras reservadas para pruebas. La política de decisión de la aplicación, con tres resultados, se describe arriba. Consulta el [plan de evaluación](docs/evaluation.md) para conocer el diseño de conjuntos de datos, la medición del rendimiento y el coste de ejecución en CPU.
 
 ## Desarrollo
 
-Prepara el entorno de código fuente con el comando de sincronización anterior. Para el desarrollo, añade FFmpeg y ffprobe al PATH y usa Node.js 24 para las pruebas de lógica del navegador.
+Usa el entorno del proyecto descrito arriba, con FFmpeg y ffprobe en el PATH, y Node.js 24 para las pruebas de lógica del navegador.
 
 ```bash
 uv run pytest
@@ -125,16 +116,14 @@ uv run ruff check .
 node --test tests/browser/connection.test.cjs
 ```
 
-En macOS/Linux, `./start.sh` inicia un entorno de desarrollo ya creado sin sincronizar ni descargar dependencias. Usa `uv run ai-song-detection serve --port 8001` para ejecutar un servicio en primer plano en el puerto elegido.
-
-El inglés es el idioma principal del proyecto; se proporcionan traducciones del README como referencia. No incluyas credenciales ni audio privado en Git. El modelo incluido, con su atribución, es la excepción deliberada a la regla general de no incorporar archivos de modelos al repositorio.
+El inglés es el idioma principal del proyecto. Mantén las credenciales y el audio privado fuera de Git. El modelo integrado, con su atribución, es la excepción deliberada a la regla general de mantener los artefactos de modelos fuera del repositorio.
 
 ## Documentación y licencia
 
-- [Alcance del producto](docs/product-scope.md)
+- [Entrenamiento local](docs/training.md)
 - [Operaciones y contrato de la API](docs/operations.md)
 - [Plan de evaluación](docs/evaluation.md)
 - [Registro de verificación](docs/verification.md)
 - [Avisos de terceros](THIRD_PARTY_NOTICES.md)
 
-El código original del proyecto se distribuye con licencia [Apache 2.0](LICENSE). El modelo del proyecto original y el método de inferencia adaptado conservan su [aviso MIT](third_party/ai-music-detector/LICENSE). La procedencia del modelo, la revisión fija del proyecto original y la suma de comprobación se incluyen entre los recursos del paquete. Las demás dependencias conservan sus respectivas licencias.
+El código original del proyecto se distribuye con licencia [Apache 2.0](LICENSE). El modelo integrado y el método de inferencia adaptado de [lofcz/ai-music-detector](https://github.com/lofcz/ai-music-detector) conservan su [aviso MIT](third_party/ai-music-detector/LICENSE). La procedencia del modelo, la revisión fija del proyecto original y la suma de comprobación se incluyen entre los recursos del paquete. Las demás dependencias conservan sus respectivas licencias.

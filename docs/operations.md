@@ -40,17 +40,14 @@ The installed wrapper exposes the same interface as the package:
 & "$env:LOCALAPPDATA\AI Song Detection\bin\ai-song-detection.cmd" stop
 ```
 
-From an already-prepared development checkout:
+From an already-prepared development checkout, use the CLI for file detection or run an independent foreground HTTP service:
 
 ```bash
-uv run ai-song-detection launch
-uv run ai-song-detection launch --port 8001 --no-browser --json
-uv run ai-song-detection status --json
-uv run ai-song-detection stop --json
 uv run ai-song-detection detect song.mp3 another-song.wav --json
+uv run ai-song-detection serve --host 127.0.0.1 --port 8001
 ```
 
-`launch` prefers port 8000 but prints the actual selected address. Add `--strict-port` to require exactly the requested port; this also rejects reusing an instance on a different port. `status --url` prints only a ready managed URL and otherwise exits 1. `status` reports a running, identity-verified managed instance, its address, version, PID, and log path. The default startup timeout is 45 seconds. `stop` requests graceful shutdown and waits up to 90 seconds by default; it does not terminate another application based on an old PID file. JSON output never contains the private control token.
+The managed `launch` command prefers port 8000 but prints the actual selected address. Add `--strict-port` to require exactly the requested port. This also rejects reusing an instance on a different port. `status --url` prints only a ready managed URL and otherwise exits 1. `status` reports a running, identity-verified managed instance, its address, version, PID, and log path. The default startup timeout is 45 seconds. `stop` requests graceful shutdown and waits up to 90 seconds by default. JSON output omits the private control token.
 
 For a ready instance, `status --json` reports the active `model` and the `model_warning` from verified service health. The warning is `null` when there is no warning. Legacy servers may omit both fields.
 
@@ -58,7 +55,7 @@ Private instance state is protected by a per-user file lock. The service identit
 
 The service log is `state/service.log` under the application root. Windows desktop startup requests and failures are also recorded in `state/desktop.log`. A log over 5 MiB is moved to `service.log.1` at the next start. If launch fails, inspect the printed log path. A missing decoder should be repaired through the installer. A startup error does not justify terminating the program occupying the preferred port.
 
-Development requires Python 3.11–3.13, uv, and FFmpeg/ffprobe on PATH. Run `uv sync --frozen` once to prepare the checkout. `./start.sh` on macOS/Linux launches its existing virtual environment without dependency synchronization. For a foreground service, use `uv run ai-song-detection serve --port 8001` and stop it with Ctrl+C. Foreground `serve` is independent of the managed instance and is not stopped by the managed `stop` command.
+Development requires Python 3.11–3.13, uv, and FFmpeg/ffprobe on PATH. Run `uv sync --frozen` once to prepare the checkout. Stop a foreground `serve` session with Ctrl+C in its own terminal. Source `launch`, `status`, and `stop` use the same per-user state directory as a default desktop installation, so a source `stop` can stop the desktop service and cancel its training run. To test the managed launcher separately, set `AI_SONG_DETECTION_STATE_DIR` to a dedicated development directory for every managed command. On macOS/Linux, `./start.sh` also runs the managed launcher using the checkout's existing virtual environment.
 
 For an existing virtual environment without uv, run `pip install -e .` and then use its `ai-song-detection` executable. The lockfile-based uv workflow is preferred for reproducibility.
 
